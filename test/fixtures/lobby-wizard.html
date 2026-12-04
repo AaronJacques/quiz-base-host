@@ -1,0 +1,91 @@
+<!-- Minimal stand-in for quiz-base's /create-lobby wizard (state 12/2026), for test/lobby-wizard.test.ts.
+     Board cards: the title is h3 > button[aria-pressed]; only that button selects the card (a click on the h3 or the
+     card does nothing). window.OLD_CARDS = true renders the earlier cards (click handler on a cursor:pointer div).
+     Search: 300 ms debounce, then "Boards werden geladen..." with an empty list for 1.5 s, then the results. -->
+<html>
+  <body>
+    <main id="app"></main>
+    <script>
+      const PUBLIC = ['Allgemeinwissen Quiz v1', 'Kreuz und Quer', 'Ultimative Quiz', 'Schulwissen', 'Star Wars Quiz', 'Video Game Quiz'];
+      const OWN = ['Popkultur & Rauchzeichen', 'Star Wars für Kenner'];
+      const st = { step: 'formats', format: null, own: false, list: [], selected: null, loading: false, lobby: false };
+      const app = document.getElementById('app');
+      const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+      function card(title, i) {
+        const sel = st.selected === title;
+        if (window.OLD_CARDS) {
+          return '<div style="cursor:pointer" data-card="' + i + '"><div><h3>' + esc(title) + '</h3></div><p>Beschreibung</p></div>';
+        }
+        return '<div class="card"><div><h3><button type="button" aria-pressed="' + sel + '" data-pick="' + i + '">' + esc(title) +
+          '</button></h3></div><button type="button">Mehr anzeigen</button></div>';
+      }
+
+      function listHtml() {
+        if (st.loading) return '<p>Boards werden geladen...</p>';
+        if (!st.list.length) return st.own ? '<p>Keine eigenen Boards gefunden</p>' : '<p>Keine Boards gefunden</p>';
+        return '<p>' + st.list.length + ' Boards gefunden</p><div>' + st.list.map(card).join('') + '</div>';
+      }
+
+      function render() {
+        if (st.step === 'formats') {
+          app.innerHTML = '<h1>Quiz-Format wählen</h1>' +
+            ['Tafelquiz', 'Eagle Eye'].map((f) => '<button data-format="' + f + '"><span>BETA</span><h3>' + f + '</h3><p>Text</p></button>').join('');
+        } else if (st.step === 'format') {
+          app.innerHTML = '<h1>' + st.format + '</h1><button data-go="own">Eigenes Board verwenden</button>' +
+            '<button data-go="public">Öffentliches Board verwenden</button><button>Neues Board erstellen</button>';
+        } else if (st.step === 'list') {
+          if (!document.getElementById('list')) {
+            app.innerHTML = '<h1>' + (st.own ? 'Eigenes Board auswählen' : 'Öffentliches Board auswählen') + '</h1>' +
+              '<input placeholder="Nach Boards suchen..." type="text"><div id="list"></div><div id="foot"></div>';
+            app.querySelector('input').addEventListener('input', onSearch);
+          }
+          document.getElementById('list').innerHTML = listHtml();
+          document.getElementById('foot').innerHTML = '<button>← Zurück</button>' + (st.selected ? '<button data-go="preview">Board verwenden →</button>' : '');
+        } else if (st.step === 'preview') {
+          app.innerHTML = '<h1>Board Vorschau</h1><h2>' + esc(st.selected) + '</h2><button data-go="lobby">Lobby erstellen</button>';
+        } else {
+          app.innerHTML = '<h1>Lobby Warteraum</h1><p>' + esc(st.selected) + '</p>';
+        }
+      }
+
+      let timer = null;
+      function onSearch(e) {
+        const q = e.target.value.toLowerCase();
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          st.loading = true;
+          st.selected = null;
+          render();
+          setTimeout(() => {
+            st.loading = false;
+            st.list = (st.own ? OWN : PUBLIC).filter((t) => t.toLowerCase().includes(q));
+            render();
+          }, 1500); // slow server (1 vCPU VPS): longer than two 400 ms polls
+        }, 300);
+      }
+
+      app.addEventListener('click', (e) => {
+        const f = e.target.closest('[data-format]');
+        if (f) Object.assign(st, { step: 'format', format: f.dataset.format });
+        const go = e.target.closest('[data-go]');
+        if (go) {
+          const to = go.dataset.go;
+          if (to === 'own' || to === 'public') {
+            Object.assign(st, { step: 'list', own: to === 'own', list: [], loading: true });
+            setTimeout(() => {
+              st.loading = false;
+              st.list = st.own ? OWN : PUBLIC;
+              render();
+            }, 200);
+          } else if (to === 'preview') st.step = 'preview';
+          else if (to === 'lobby') st.step = 'lobby';
+        }
+        const pick = e.target.closest(window.OLD_CARDS ? '[data-card]' : '[data-pick]');
+        if (pick) st.selected = st.list[Number(pick.dataset.pick ?? pick.dataset.card)];
+        render();
+      });
+      render();
+    </script>
+  </body>
+</html>

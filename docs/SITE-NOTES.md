@@ -13,8 +13,11 @@ Live erkundet mit Host + 2 Testspielern. Diese Datei dokumentiert, worauf `src/s
 
 1. Format-Buttons enthalten `h3` mit `Tafelquiz`, `Eagle Eye`, `Punktejagd`, `Auktion`, `Blind Ranking`.
 2. `h1` = Formatname → Buttons `Öffentliches Board verwenden` / `Neues Board erstellen`.
-3. Board-Liste: Karten mit `h3`-Titel, klickbarer Vorfahre (`cursor: pointer`) → Auswahl → Button `Board verwenden →`.
-   - Ohne Suche zeigt quiz-base nur eine **Auswahl (~40 Boards)**. Viele Boards (z.B. „Dragon Ball Quiz“, „One Piece v1.0“) erscheinen erst über das Suchfeld `input[placeholder="Nach Boards suchen..."]`: serverseitig, entprellt (~1–2 s), durchsucht auch Beschreibungen, liefert max. ~35 Treffer. Wert per React-Setter + `input`-Event setzen.
+3. Board-Liste: Karten mit `h3`-Titel → Auswahl → Button `Board verwenden →` (erscheint erst, wenn eine Karte gewählt ist).
+   - **Seit 12/2026:** Der Titel ist `h3 > button[type=button][aria-pressed]`, dessen `::after` die ganze Karte überdeckt. Nur dieser Button wählt die Karte (`aria-pressed="true"`). Ein JS-`click()` auf die `h3` oder die Karte wählt nichts, weil Klicks nicht nach unten weitergereicht werden. Kein Vorfahre hat mehr `cursor: pointer`. Davor saß der Klick-Handler auf einem Vorfahren mit `cursor: pointer`; `pickBoard` klickt den Button in der `h3` und fällt sonst auf den Vorfahren zurück.
+   - Die Titel-Buttons liegen in `main` → `clickButton` im Lobby-Wizard ignoriert Buttons in einer `h3` (sonst träfe z.B. „Board verwenden“ per Teilstring einen Board-Titel).
+   - Ohne Suche zeigt quiz-base nur eine **Auswahl (~40 Boards)**. Viele Boards (z.B. „Dragon Ball Quiz“, „One Piece v1.0“) erscheinen erst über das Suchfeld `input[placeholder="Nach Boards suchen..."]`: serverseitig, durchsucht auch Beschreibungen, liefert max. ~35 Treffer. Wert per React-Setter + `input`-Event setzen.
+   - Ablauf der Suche (live 12/2026): ~300 ms Entprellung, dann `Boards werden geladen...` mit **leerer Liste**, dann `N Boards gefunden` bzw. `Keine Boards mit "…" gefunden` (lokal ~0,6 s, auf dem VPS länger). Die leere Liste ist kein Ergebnis; `searchBoards` wartet, bis der Ladetext weg ist.
    - Sortier-Buttons `Neueste` / `Meist gespielt` / `Beste Bewertung`; die `Mehr anzeigen`-Buttons klappen nur Beschreibungen auf (keine Paginierung).
 4. `h1` = `Board Vorschau` → Button `Lobby erstellen` (Achtung: gleicher Text im Header-Nav-Link → nur in `main` suchen).
 5. URL wird `/lobby?host=true`, `h1` = `Lobby Warteraum`.
@@ -117,7 +120,7 @@ Weg: `/create-lobby` → `Tafelquiz` → `Neues Board erstellen`. Auch ohne Logi
 ### Lobby mit eigenem Board
 
 - `/create-lobby` → `Tafelquiz` → angemeldet zusätzlich **`Eigenes Board verwenden`** (vor „Öffentliches Board verwenden“). Danach `h1` „Eigenes Board auswählen“, Suchfeld `Nach Boards suchen...` (filtert die eigenen Boards), dieselben Karten (`h3`) wie bei öffentlichen Boards, leer: „Keine eigenen Boards gefunden“.
-- Karte anklicken → `Board verwenden →` → `Board Vorschau` → `Lobby erstellen` → `Lobby Warteraum`, genau wie bei öffentlichen Boards (`createLobbyWithOwnBoard` in `src/site/lobby.ts`, live 4 s).
+- Karte anklicken (Titel-Button in der `h3`, siehe oben) → `Board verwenden →` → `Board Vorschau` → `Lobby erstellen` → `Lobby Warteraum`, genau wie bei öffentlichen Boards (`createLobbyWithOwnBoard` in `src/site/lobby.ts`, live 4 s).
 
 ## Punktejagd (für später)
 
