@@ -63,6 +63,19 @@ describe.skipIf(!hasChromium)('probe.browser.js on quiz-base DOM', () => {
     expect(q.note).toBe('CO₂');
   });
 
+  // Live 4.12.2026: quiz-base rebuilt the waiting room (no "<Name> kicken" buttons any more) – the host saw nobody,
+  // so no game ever started ("Noch nicht in der Lobby – gerade drin: niemand").
+  it('reads the players of the waiting room (12/2026 markup) with their ready state', async () => {
+    await page.setContent(`<html><body><main><h1>Lobby Warteraum</h1>${fixture('lobby-waiting-room.html')}</main></body></html>`);
+    const s = (await page.evaluate(`(${PROBE}).readState()`)) as { phase: string; players: { name: string; ready: boolean }[]; ready: unknown };
+    expect(s.phase).toBe('lobby');
+    expect(s.players.map((p) => [p.name, p.ready])).toEqual([
+      ['Ben', false],
+      ['Anna', true],
+    ]);
+    expect(s.ready).toEqual({ ready: 1, total: 2 });
+  });
+
   // Live 12.11.2026: "!quiz ende" with an open question – the bot closed the browser right after "Ja, beenden",
   // before quiz-base had sent the end: the players kept seeing the question with a running timer.
   it('endGame() returns only once quiz-base shows the results (the browser is closed right after)', async () => {

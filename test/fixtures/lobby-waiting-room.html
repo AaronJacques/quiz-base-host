@@ -1,0 +1,33 @@
+<!-- quiz-base host waiting room, player list (live 12/2026, classes and SVGs stripped): Ben joined, Anna is ready. -->
+<section>
+  <h2><svg></svg><span>Spieler (2)</span><span>(Du bist Host)</span></h2>
+  <div>
+    <div aria-hidden="true"><span>H</span></div>
+    <p><span title="Host">Host</span></p>
+    <span><svg></svg> HOST</span><span>Gamemaster</span>
+  </div>
+  <div>
+    <ul aria-label="Spieler">
+      <li>
+        <div aria-hidden="true"><span>B</span></div>
+        <div>
+          <p><span title="Ben">Ben</span></p>
+          <p><svg></svg><span>Wartet...</span></p>
+        </div>
+        <button type="button" aria-label="Aktionen für Ben"><svg></svg></button>
+      </li>
+      <li>
+        <div aria-hidden="true"><span>A</span></div>
+        <div>
+          <p><span title="Anna">Anna</span></p>
+          <p><svg></svg><span>Bereit</span></p>
+        </div>
+        <button type="button" aria-label="Aktionen für Anna"><svg></svg></button>
+      </li>
+    </ul>
+  </div>
+</section>
+<aside>
+  <button disabled>Warte auf Spieler (1/2 bereit)</button>
+  <div role="progressbar" aria-label="Bereit" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1" aria-valuetext="1 von 2 bereit"></div>
+</aside>

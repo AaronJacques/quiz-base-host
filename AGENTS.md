@@ -49,6 +49,7 @@ Ausführlich: `docs/ARCHITECTURE.md`. DOM-Fakten: `docs/SITE-NOTES.md`. Discord-
 
 ## Live testen (gegen das echte quiz-base)
 
+- **Smoke-Test (eine echte Textrunde, ohne Discord und Sprache):** `npm run smoke` (`tools/smoke/game.ts`) erstellt eine anonyme Lobby mit einem öffentlichen Board (`BOARD="…"`), lässt Anna und Ben beitreten, spielt eine Karte und beendet das Spiel, ~1 min. Exit 0 = alles gut; Schritte in `.qbhost/smoke/result.json`, Chat (mit Lösungen) in `.qbhost/smoke/chat.log`. Lässt keine Lobby offen. Bricht er ab, hat sich meist quiz-base geändert → Probe/Lobby-Wizard prüfen.
 - `npx qbhost probe --driver orca --page <id>` zeigt, was die Engine auf der Seite sieht.
 - Testspieler brauchen **eigene Browser-Kontexte** (Playwright `browser.newContext()` pro Spieler), sonst teilen sie sich die anonyme Supabase-Session. Ablauf: `/join?code=XXXX` → `Beitreten` → `input[placeholder="Dein Name"]` → `Beitreten` → `Ich bin bereit!` (bei Musik-Boards zusätzlich `Sound aktivieren`).
 - Der Discord-Bot lässt sich ohne Discord testen, indem man `QuizBot` mit einem eigenen `ChatGateway` (z.B. stdin/stdout) und einer echten `GameSession` startet.

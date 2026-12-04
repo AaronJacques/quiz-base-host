@@ -25,7 +25,7 @@ Live erkundet mit Host + 2 Testspielern. Diese Datei dokumentiert, worauf `src/s
 ## Warteraum (Host)
 
 - Code: `button[aria-label="Lobby-Code kopieren"]` zeigt `••••••`, bis `button[aria-label="Lobby-Code anzeigen"]` geklickt wird.
-- Spieler: `button[aria-label="<Name> kicken"]`; Zeile enthält `Wartet...` bzw. Bereit-Status.
+- Spieler (seit 12/2026): `main ul[aria-label=Spieler] > li`, Name in `span[title]`, Status-Text `Wartet...` bzw. `Bereit`, Knopf `button[aria-label="Aktionen für <Name>"]`. Der Host steht nicht in der Liste (eigene Zeile „Gamemaster“ darüber). Fortschritt zusätzlich als `[role=progressbar][aria-label=Bereit]` mit `aria-valuetext="1 von 2 bereit"`. Davor: `button[aria-label="<Name> kicken"]` je Spieler (bleibt als Rückfall in `lobbyPlayers`).
 - Start-Button: Text `Warte auf Spieler (x/y bereit)` (disabled) → `Spiel starten!`.
 - Spieler-Seite: `/join` → Code → Name (`input[placeholder="Dein Name"]`) → `Beitreten` → `Ich bin bereit!`.
 
