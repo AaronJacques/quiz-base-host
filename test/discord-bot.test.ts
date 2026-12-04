@@ -1170,6 +1170,21 @@ describe('QuizBot: quiz-base-Anmeldung (DM, Status, Leerlauf)', () => {
     expect(text).toContain('`npx qbhost login --server testhost`');
   });
 
+  it('lossText sagt, wie die Selbst-Anmeldung ausging bzw. warum sie aus ist', () => {
+    const now = Date.parse('2026-11-22T13:00:00Z');
+    const base = {
+      version: 1 as const, state: 'lost' as const, okSince: null, lastOkAt: null, lostAt: '2026-11-22T12:02:00Z', notifiedLostAt: null,
+      lastCheckAt: null, nextDueAt: null, lastAuth: null, authHistory: [],
+    };
+    const rejected = lossText({ ...base, history: [{ at: '2026-11-22T12:02:00Z', source: 'keepalive', result: 'lost', ms: 1, relogin: 'rejected' }] }, 'keepalive', 'cmd', '!quiz', now);
+    expect(rejected).toContain('Selbst-Anmeldung: quiz-base hat E-Mail/Passwort abgelehnt');
+    const failed = lossText({ ...base, history: [{ at: '2026-11-22T12:02:00Z', source: 'keepalive', result: 'lost', ms: 1, relogin: 'failed' }] }, 'keepalive', 'cmd', '!quiz', now);
+    expect(failed).toContain('Selbst-Anmeldung hat nicht geklappt.');
+    const off = lossText({ ...base, history: [] }, 'keepalive', 'cmd', '!quiz', now, 'aus (QUIZBASE_EMAIL/QUIZBASE_PASSWORD nicht gesetzt)');
+    expect(off).toContain('Selbst-Anmeldung aus (QUIZBASE_EMAIL/QUIZBASE_PASSWORD nicht gesetzt).');
+    expect(lossText({ ...base, history: [] }, 'keepalive', 'cmd', '!quiz', now, 'an')).not.toContain('Selbst-Anmeldung');
+  });
+
   it('shutdown endet, auch wenn das Spiel auf quiz-base nie endet, und schließt den Browser des Spiels', async () => {
     let closed = 0;
     const hanging: SessionLike = {

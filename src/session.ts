@@ -9,6 +9,7 @@ import { createLlm, UsageMeter } from './llm/index.ts';
 import { TafelquizController } from './modes/tafelquiz/controller.ts';
 import type { GameRules } from './modes/tafelquiz/rules.ts';
 import { NotLoggedInError, OwnBoardsUnavailableError, withLoginHint } from './site/errors.ts';
+import type { BoardEditorPage } from './site/editor/page.ts';
 import { createLobbyWithOwnBoard, createLobbyWithPublicBoard, listPublicBoards } from './site/lobby.ts';
 import { TafelquizPage } from './site/tafelquiz/page.ts';
 
@@ -19,6 +20,8 @@ export interface GameSessionOptions {
   auth?: ResponseWatch;
   /** Login state seen while creating a lobby with an own board (true = it worked, false = not logged in). */
   onLogin?: (ok: boolean | null, source: 'lobby') => void;
+  /** Session gone for sure while creating a lobby with an own board: log in on that page (the keeper's `relogin`). */
+  relogin?: (page: BoardEditorPage) => Promise<boolean | null>;
 }
 
 export interface LobbyInfo {
@@ -82,7 +85,7 @@ export class GameSession {
     await this.open();
     if (opts.own) {
       try {
-        await createLobbyWithOwnBoard(this.driver, this.config.baseUrl, boardTitle);
+        await createLobbyWithOwnBoard(this.driver, this.config.baseUrl, boardTitle, this.opts.relogin ? { relogin: this.opts.relogin } : {});
       } catch (e) {
         if (e instanceof OwnBoardsUnavailableError) {
           this.reportLogin(e.loggedIn);

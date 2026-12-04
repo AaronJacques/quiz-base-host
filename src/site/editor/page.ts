@@ -5,6 +5,13 @@ import type { ActionResult } from '../tafelquiz/page.ts';
 
 const log = createLogger('editor');
 
+/** loginState(confirm): extra wait before looking again, wait for a running token request, settle after the reload. */
+const CONFIRM_WAIT_MS = 8000;
+const QUIESCE_MS = 5000;
+const RELOAD_SETTLE_MS = 2000;
+/** login(): how long the form may take to go away or show an error. */
+const LOGIN_WAIT_MS = 15_000;
+
 const PROBE_SRC = readFileSync(new URL('./probe.browser.js', import.meta.url), 'utf8')
   .trim()
   .replace(/;\s*$/, '');
@@ -142,9 +149,59 @@ export class BoardEditorPage implements BoardEditorPort {
   /**
    * Robust login check: up to `attempts` reads of the user menu `gapMs` apart, stops at the first "logged in".
    * "Logged out" needs two such reads at least 2 s apart (decideLogin); anything else is null.
+   *
+   * `confirm` (default on): a "logged out" is only final if it holds after CONFIRM_WAIT_MS more and on a freshly
+   * loaded page. While the page renews an expired session the menu shows the login form – on the small server up
+   * to ~10 s after loading (12/2026: false "logged out" in the keep-alive and in a board creation, 3 s before or
+   * right after the page's refresh came back 200). The reload waits for a running token request first. It puts
+   * the page back to the start of the current URL (editor step 1, lobby wizard start).
    */
-  loginState(opts: { attempts?: number; gapMs?: number; signal?: AbortSignal } = {}): Promise<boolean | null> {
+  async loginState(opts: { attempts?: number; gapMs?: number; signal?: AbortSignal; confirm?: boolean } = {}): Promise<boolean | null> {
+    const first = await loginStateWith(() => this.readLogin(opts.signal), opts);
+    if (first !== false || opts.confirm === false || opts.signal?.aborted) return first;
+    log.debug('Menü zeigt „abgemeldet“ – prüfe nach Wartezeit und Neuladen noch einmal');
+    await sleep(CONFIRM_WAIT_MS, opts.signal);
+    if (opts.signal?.aborted) return null;
+    await this.driver.quiesce?.(QUIESCE_MS);
+    await this.driver.goto(await this.driver.currentUrl());
+    await sleep(RELOAD_SETTLE_MS, opts.signal);
+    if (opts.signal?.aborted) return null;
     return loginStateWith(() => this.readLogin(opts.signal), opts);
+  }
+
+  /**
+   * Logs in with the login form of the user menu (the bot's own credentials from its environment, only for
+   * `account.autoLogin`). Never logs or reads back a value. ok: true = the menu shows the account afterwards,
+   * false = still logged out (`rejected`: the form shows an error, i.e. wrong e-mail/password), null = unclear.
+   */
+  async login(creds: { email: string; password: string }, signal?: AbortSignal): Promise<{ ok: boolean | null; rejected?: boolean; error?: string }> {
+    await this.openUserMenu();
+    let acc = await this.accountSnapshot();
+    for (const end = Date.now() + 4000; !acc.menuOpen && Date.now() < end && !signal?.aborted; ) {
+      await sleep(250, signal);
+      acc = await this.accountSnapshot();
+    }
+    if (acc.loggedIn === true) {
+      await this.act('toggleMenu');
+      return { ok: true };
+    }
+    // Never through act(): its debug line names the method only, but keep the values off every logging path.
+    const filled = await this.call<ActionResult>('fillLogin', creds.email, creds.password).catch(() => ({ ok: false, error: 'Login-Formular nicht ausfüllbar' }));
+    if (!filled.ok) return { ok: null, error: filled.error ?? 'Login-Formular fehlt' };
+    await sleep(300, signal);
+    const sent = await this.act('submitLogin');
+    if (!sent.ok) return { ok: null, error: sent.error ?? 'Anmelden nicht klickbar' };
+    // quiz-base closes the menu after a successful login; a rejected one keeps the form with an error.
+    for (const end = Date.now() + LOGIN_WAIT_MS; Date.now() < end && !signal?.aborted; ) {
+      await sleep(500, signal);
+      const out = await this.call<{ form: boolean; rejected: boolean }>('loginOutcome').catch(() => null);
+      if (out?.rejected) return { ok: false, rejected: true, error: 'Anmeldedaten abgelehnt' };
+      if (out && !out.form) break;
+    }
+    if (signal?.aborted) return { ok: null, error: 'abgebrochen' };
+    await sleep(1000, signal);
+    const ok = await this.loginState({ signal, confirm: false, attempts: 4 });
+    return ok === true ? { ok: true } : ok === false ? { ok: false, error: 'nach dem Anmelden weiter abgemeldet' } : { ok: null, error: 'Menü unklar' };
   }
 
   /** One read: open the user menu if needed, wait until it shows (≤ 4 s), read, close what we opened. */

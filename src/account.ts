@@ -37,6 +37,8 @@ export interface LoginCheck {
   error?: string;
   /** What the user menu said (keep-alive checks); a refused refresh does not overrule a logged-in menu. */
   menu?: boolean | null;
+  /** The session was gone and the bot logged in by itself (account.autoLogin): how that went. */
+  relogin?: Exclude<ReloginResult, 'skipped'>;
 }
 
 export interface AuthRecord {
@@ -228,11 +230,108 @@ function setLost(s: LoginStatus, at: string): void {
   s.state = 'lost';
 }
 
+// ───────────────────────────── logging in by itself ─────────────────────────────
+
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
+/** What BoardEditorPage.login() reports. */
+export interface LoginAttempt {
+  ok: boolean | null;
+  rejected?: boolean;
+  error?: string;
+}
+
+export type ReloginResult = 'ok' | 'failed' | 'rejected' | 'skipped';
+
+/** E-mail and password of the bot's quiz-base account from the environment (`account.emailEnv`/`passwordEnv`), or null. */
+export function loginCredentials(cfg: Config['account'], env: NodeJS.ProcessEnv = process.env): LoginCredentials | null {
+  const email = env[cfg.emailEnv]?.trim();
+  const password = env[cfg.passwordEnv];
+  return email && password ? { email, password } : null;
+}
+
+/** Failed attempts in a row (not refused) after which it stops until the next success or restart – no lockout risk. */
+const MAX_AUTO_LOGIN_FAILURES = 3;
+
+/**
+ * Logging in again by itself when the session is gone (`account.autoLogin`), through the login form of quiz-base's
+ * user menu – never through its API. At most one attempt per `autoLoginGapMin`; after quiz-base refused the
+ * credentials, or three failures in a row, no more until the restart. Never logs e-mail or password.
+ */
+export class AutoLogin {
+  private lastTryAt = -Infinity;
+  private failures = 0;
+  private blocked: string | null = null;
+
+  constructor(
+    private cfg: Config['account'],
+    private creds: LoginCredentials | null,
+    private now: () => number = Date.now,
+  ) {}
+
+  /** Switched on, credentials set and not stopped. */
+  get available(): boolean {
+    return this.cfg.autoLogin && !!this.creds && !this.blocked;
+  }
+
+  /** For doctor and status: on, or why not. */
+  describe(): string {
+    if (!this.cfg.autoLogin) return 'aus (account.autoLogin: false)';
+    if (!this.creds) return `aus (${this.cfg.emailEnv}/${this.cfg.passwordEnv} nicht gesetzt)`;
+    if (this.blocked) return `gestoppt bis zum Neustart (${this.blocked})`;
+    return 'an';
+  }
+
+  async run(page: { login(creds: LoginCredentials, signal?: AbortSignal): Promise<LoginAttempt> }, source: string, signal?: AbortSignal): Promise<ReloginResult> {
+    if (!this.available || signal?.aborted) return 'skipped';
+    const where = loginSourceLabel(source);
+    const t = this.now();
+    const gapMs = this.cfg.autoLoginGapMin * MINUTE;
+    if (t - this.lastTryAt < gapMs) {
+      log.info(`🔐 Selbst-Anmeldung (${where}) ausgelassen – letzter Versuch vor ${Math.round((t - this.lastTryAt) / MINUTE)} min`);
+      return 'skipped';
+    }
+    this.lastTryAt = t;
+    log.info(`🔐 quiz-base-Sitzung ist weg – melde mich selbst an (${where}) …`);
+    let r: LoginAttempt;
+    try {
+      r = await page.login(this.creds!, signal);
+    } catch (e) {
+      r = { ok: null, error: shortError(e) };
+    }
+    if (r.ok === true) {
+      this.failures = 0;
+      log.info(`🔐 Selbst neu bei quiz-base angemeldet (${where})`);
+      return 'ok';
+    }
+    if (r.rejected) {
+      this.refused();
+      return 'rejected';
+    }
+    this.failures++;
+    if (this.failures >= MAX_AUTO_LOGIN_FAILURES) this.blocked = `${this.failures} Versuche ohne Erfolg`;
+    log.warn(`🔐 Selbst-Anmeldung (${where}) fehlgeschlagen: ${r.error ?? 'unklar'}${this.blocked ? ` – keine weiteren Versuche bis zum Neustart` : ''}`);
+    return 'failed';
+  }
+
+  /** quiz-base refused the credentials (form error or a 400 on the password login): stop trying until the restart. */
+  refused(code?: string): void {
+    if (!this.creds || this.blocked?.startsWith('Anmeldedaten')) return;
+    this.blocked = `Anmeldedaten abgelehnt${code ? ` (${code})` : ''}`;
+    log.warn(`🔐 Selbst-Anmeldung: quiz-base hat E-Mail/Passwort abgelehnt – keine weiteren Versuche bis zum Neustart. ${this.cfg.emailEnv}/${this.cfg.passwordEnv} in der .env prüfen.`);
+  }
+}
+
 // ───────────────────────────── keeper ─────────────────────────────
 
 /** What a login check needs from the opened profile (tests swap in a fake). */
 export interface KeeperProbe {
   loginState(signal: AbortSignal): Promise<boolean | null>;
+  /** Logs in with the form of the user menu (BoardEditorPage.login); missing = this probe cannot. */
+  login?(creds: LoginCredentials, signal: AbortSignal): Promise<LoginAttempt>;
   /** Closes the browser (waiting for running token requests) and returns how long that took. */
   close(): Promise<number>;
 }
@@ -243,6 +342,8 @@ export interface AccountKeeperDeps {
   /** idle = no game, no board being generated/created, no voice room (A2 wires QuizBot). Default: always idle. */
   isIdle?: () => boolean;
   onChange?: (status: LoginStatus, change: LoginChange) => void;
+  /** Logging in by itself; default from `account.autoLogin` and the credentials in the environment. */
+  autoLogin?: AutoLogin;
   /** Tests: opens the profile and returns a minimal page handle. */
   openProbe?: (signal: AbortSignal, watch: ResponseWatch, onPreempt: () => void) => Promise<KeeperProbe>;
   now?: () => number;
@@ -262,10 +363,10 @@ const BUSY_RETRY_MS = 10 * MINUTE;
 /** stop() waits at most this long for a running check to close its browser. */
 const STOP_WAIT_MS = 8000;
 /**
- * Opening the page and reading the user menu take at most this long; then the check is aborted and the browser
- * closed. Holding afterwards is bounded by `account.holdSec` itself (any value up to 120 s), closing by the driver.
+ * Opening the page and reading the user menu (a "logged out" is confirmed after a wait and a reload) take at most
+ * this long; then the check is aborted and the browser closed. A login of its own afterwards has its own bounds. Holding afterwards is bounded by `account.holdSec` itself (any value up to 120 s), closing by the driver.
  */
-const RUN_LIMIT_MS = 60_000;
+const RUN_LIMIT_MS = 90_000;
 /** Navigation limit of the keep-alive browser (Playwright's default is 30 s). */
 const KEEPALIVE_NAV_MS = 20_000;
 /** After an error or an unclear result: try again this soon (a refused refresh with a logged-in menu: sooner), at most MAX_RETRIES times in a row. */
@@ -295,6 +396,7 @@ export class AccountKeeper {
   private retries = 0;
   /** The last check saw a logged-in menu but a refused refresh. */
   private lastConflict = false;
+  readonly autoLogin: AutoLogin;
 
   constructor(private d: AccountKeeperDeps) {
     this.cfg = d.config.account;
@@ -302,6 +404,7 @@ export class AccountKeeper {
     this.now = d.now ?? Date.now;
     this.random = d.random ?? Math.random;
     this.openProbe = d.openProbe ?? ((signal, watch, onPreempt) => this.openBrowser(signal, watch, onPreempt));
+    this.autoLogin = d.autoLogin ?? new AutoLogin(this.cfg, loginCredentials(this.cfg), this.now);
     this.enabled = d.config.browser.driver === 'playwright' && this.cfg.keepAliveHours > 0;
   }
 
@@ -361,6 +464,15 @@ export class AccountKeeper {
     if (ok === false) log.warn(`🔐 quiz-base-Anmeldung (${source}): abgemeldet`);
     else log.info(`🔐 quiz-base-Anmeldung (${source}): ${ok ? 'angemeldet' : 'unklar'}`);
     this.emitIfChanged(r, source);
+  }
+
+  /**
+   * The session is gone on a page that a game or a board creation has open: log in there by itself
+   * (account.autoLogin). true = logged in again, false = tried and failed, null = not tried (off, too soon).
+   */
+  async relogin(page: Pick<BoardEditorPage, 'login'>, source: CheckSource, signal?: AbortSignal): Promise<boolean | null> {
+    const r = await this.autoLogin.run(page, source, signal);
+    return r === 'ok' ? true : r === 'skipped' ? null : false;
   }
 
   /** Passive observation for the game's and the board creation's browser. */
@@ -486,6 +598,7 @@ export class AccountKeeper {
     let probe: KeeperProbe | null = null;
     let result: LoginCheck['result'] = 'unclear';
     let menu: boolean | null | undefined;
+    let relogin: LoginCheck['relogin'];
     let error: string | undefined;
     let closeMs: number | undefined;
     let timedOut = false;
@@ -510,9 +623,16 @@ export class AccountKeeper {
     }
     if (probe) {
       try {
-        const v = ac.signal.aborted ? null : await probe.loginState(ac.signal);
+        let v = ac.signal.aborted ? null : await probe.loginState(ac.signal);
         clearTimeout(deadline);
         menu = v;
+        // The session is gone for sure: log in again right here (account.autoLogin), before anyone is told.
+        const login = probe.login?.bind(probe);
+        if (v === false && login && !ac.signal.aborted && this.autoLogin.available) {
+          const r = await this.autoLogin.run({ login: (creds, sig) => login(creds, sig ?? ac.signal) }, source, ac.signal);
+          if (r !== 'skipped') relogin = r;
+          if (r === 'ok') v = true;
+        }
         result = v === true ? 'ok' : v === false ? 'lost' : ac.signal.aborted ? 'aborted' : 'unclear';
         if (!ac.signal.aborted) {
           // Give the page time to renew the session: 2 s more after a refresh, else up to holdSec for one.
@@ -540,7 +660,8 @@ export class AccountKeeper {
       error ??= `Zeitlimit (${RUN_LIMIT_MS / 1000} s)`;
     }
     // Logged-in menu, but the page's refresh of the same visit was refused: do not trust either – look again soon.
-    if (result === 'ok' && seen.refresh && refreshEffect(seen.refresh.status) === 'lost') {
+    // (Not after a login of its own: that follows exactly such a refused refresh.)
+    if (result === 'ok' && relogin !== 'ok' && seen.refresh && refreshEffect(seen.refresh.status) === 'lost') {
       result = 'unclear';
       this.lastConflict = true;
       log.warn(`🔐 quiz-base-Anmeldung (${source}): Menü angemeldet, aber Erneuerung abgelehnt (${seen.refresh.status}${seen.refresh.code ? ` ${seen.refresh.code}` : ''}) – prüfe in ${CONFLICT_RETRY_MS / MINUTE} min noch einmal`);
@@ -549,6 +670,7 @@ export class AccountKeeper {
     const c: LoginCheck = { at: iso(t0), source, result, ms: this.now() - t0 };
     if (probe) c.refresh = seen.refresh ?? 'none';
     if (menu !== undefined) c.menu = menu;
+    if (relogin) c.relogin = relogin;
     if (closeMs !== undefined) c.closeMs = closeMs;
     if (error) c.error = error;
     const before = this.store.read();
@@ -593,6 +715,7 @@ export class AccountKeeper {
         await sleep(1500, sig);
         return sig.aborted ? null : page.loginState({ signal: sig });
       },
+      login: (creds, sig) => page.login(creds, sig),
       close: async () => {
         signal.removeEventListener('abort', onAbort);
         await driver.close();
@@ -602,6 +725,8 @@ export class AccountKeeper {
   }
 
   private onAuth(e: AuthEvent, source: AuthSource, applyState: boolean): void {
+    // In the bot only its own login sends the password: a 400 means wrong e-mail or password – stop trying.
+    if (e.kind === 'login' && e.status === 400) this.autoLogin.refused(e.code);
     const r = this.store.noteAuth(e, source, { applyState });
     const where = SOURCE_LABEL[source];
     const code = `${e.status}${e.code ? ` ${e.code}` : ''}`;
@@ -650,6 +775,12 @@ export function loginSourceLabel(source: string): string {
   return SOURCE_LABEL[source as AuthSource] ?? source;
 }
 
+const RELOGIN_LABEL: Record<NonNullable<LoginCheck['relogin']>, string> = {
+  ok: 'Sitzung war weg – selbst neu angemeldet',
+  failed: 'Selbst-Anmeldung fehlgeschlagen',
+  rejected: 'Selbst-Anmeldung: E-Mail/Passwort abgelehnt',
+};
+
 const RESULT_LABEL: Record<LoginCheck['result'], string> = {
   ok: 'angemeldet',
   lost: 'abgemeldet',
@@ -675,6 +806,7 @@ function refreshText(r: LoginCheck['refresh']): string | null {
 
 function checkLine(c: LoginCheck): string {
   const parts = [c.error && c.result === 'error' ? `Fehler: ${c.error}` : RESULT_LABEL[c.result]];
+  if (c.relogin) parts.push(RELOGIN_LABEL[c.relogin]);
   const r = refreshText(c.refresh);
   if (r) parts.push(r);
   if (c.ms) parts.push(seconds(c.ms));

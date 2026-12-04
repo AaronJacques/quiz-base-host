@@ -50,6 +50,7 @@ class FakeLobbyDriver implements BrowserDriver {
     }
     // Lobby wizard helpers: match the call only (the helper definitions contain every method name).
     const c = expr.startsWith(LOBBY_HELPERS) ? expr.slice(LOBBY_HELPERS.length) : expr;
+    if (expr.includes('.fillLogin(') || expr.includes('.submitLogin(')) throw new Error('nur über relogin()');
     if (c.includes(`clickButton('Eigenes Board verwenden').ok`)) {
       this.calls.push('own?');
       if (this.scene.buttonThrows) throw new Error('Execution context was destroyed');
@@ -80,6 +81,37 @@ async function settle<T>(p: Promise<T>): Promise<T | Error> {
   await vi.advanceTimersByTimeAsync(60_000);
   return out;
 }
+
+describe('createLobbyWithOwnBoard: session gone → logs in by itself (account.autoLogin)', () => {
+  it('relogin() true → the wizard runs again and the lobby opens', async () => {
+    const d = new FakeLobbyDriver({ button: false, menu: false });
+    let tried = 0;
+    const relogin = async () => {
+      tried++;
+      d.scene = { button: true, menu: true };
+      return true;
+    };
+    const res = await settle(createLobbyWithOwnBoard(d, 'https://x', 'Mein Board', { relogin }));
+    expect(res).toBeUndefined();
+    expect(tried).toBe(1);
+  });
+
+  it('relogin() false or not tried → NotLoggedInError as before', async () => {
+    for (const answer of [false, null]) {
+      const err = await settle(createLobbyWithOwnBoard(new FakeLobbyDriver({ button: false, menu: false }), 'https://x', 'Mein Board', { relogin: async () => answer }));
+      expect(err).toBeInstanceOf(NotLoggedInError);
+    }
+  });
+
+  it('a logged-in menu never triggers a login', async () => {
+    let tried = 0;
+    const err = await settle(
+      createLobbyWithOwnBoard(new FakeLobbyDriver({ button: false, menu: true }), 'https://x', 'Mein Board', { relogin: async () => (tried++, true) }),
+    );
+    expect(err).toBeInstanceOf(OwnBoardsUnavailableError);
+    expect(tried).toBe(0);
+  });
+});
 
 describe('createLobbyWithOwnBoard: missing button', () => {
   it('menu says logged out (twice) → NotLoggedInError', async () => {

@@ -4,13 +4,17 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AccountKeeper,
+  AutoLogin,
+  loginCredentials,
   formatLoginHistory,
   formatLoginStatus,
   freshStatus,
   LoginStatusStore,
   shortError,
   type KeeperProbe,
+  type LoginAttempt,
   type LoginChange,
+  type LoginCredentials,
   type LoginStatus,
 } from '../src/account.ts';
 import type { ResponseWatch } from '../src/browser/driver.ts';
@@ -47,13 +51,17 @@ interface ProbePlan {
   busy?: boolean;
   openError?: Error;
   closeMs?: number;
+  /** The probe can log in (BoardEditorPage.login) and reports this. */
+  login?: LoginAttempt;
 }
 
-function harness(opts: { account?: Record<string, unknown>; browser?: Record<string, unknown>; idle?: () => boolean; random?: () => number } = {}) {
+function harness(
+  opts: { account?: Record<string, unknown>; browser?: Record<string, unknown>; idle?: () => boolean; random?: () => number; creds?: LoginCredentials | null } = {},
+) {
   const config = cfg(opts.account, opts.browser);
   const store = new LoginStatusStore(config.account.statusFile);
   const plans: ProbePlan[] = [];
-  const calls = { open: 0, close: 0, preempt: [] as (() => void)[] };
+  const calls = { open: 0, close: 0, preempt: [] as (() => void)[], logins: [] as LoginCredentials[] };
   const changes: LoginChange[] = [];
   const keeper = new AccountKeeper({
     config,
@@ -61,6 +69,7 @@ function harness(opts: { account?: Record<string, unknown>; browser?: Record<str
     isIdle: opts.idle,
     random: opts.random ?? (() => 0.5),
     onChange: (_s, c) => void changes.push(c),
+    autoLogin: new AutoLogin(config.account, opts.creds ?? null),
     openProbe: async (_signal, watch, onPreempt): Promise<KeeperProbe> => {
       calls.open++;
       calls.preempt.push(onPreempt);
@@ -77,6 +86,14 @@ function harness(opts: { account?: Record<string, unknown>; browser?: Record<str
           if (plan.closeMs) await new Promise((r) => setTimeout(r, plan.closeMs));
           return plan.closeMs ?? 120;
         },
+        ...(plan.login
+          ? {
+              login: async (creds: LoginCredentials) => {
+                calls.logins.push(creds);
+                return plan.login!;
+              },
+            }
+          : {}),
       };
     },
   });
@@ -515,18 +532,19 @@ describe('AccountKeeper: retries (A1-F5) and stop', () => {
     expect(h.store.read().history[0]!.result).toBe('aborted');
   });
 
-  it('a check that hangs is aborted after 60 s and recorded as an error', async () => {
+  // 90 s since 12/2026: a "logged out" is confirmed after a wait and a reload (BoardEditorPage.loginState).
+  it('a check that hangs is aborted after 90 s and recorded as an error', async () => {
     const h = harness();
     h.plans.push({ state: waitForAbort });
     const p = h.keeper.check('keepalive');
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     expect(await p).toBe('error');
     expect(h.calls.close).toBe(1);
-    expect(h.store.read().history[0]).toMatchObject({ result: 'error', error: 'Zeitlimit (60 s)' });
+    expect(h.store.read().history[0]).toMatchObject({ result: 'error', error: 'Zeitlimit (90 s)' });
   });
 });
 
-describe('A1-F9: the 60-s deadline covers opening and the menu, not the hold', () => {
+describe('A1-F9: the deadline (90 s) covers opening and the menu, not the hold', () => {
   it('holdSec 120 without a refresh: no time-limit warning, the hold runs out, result ok', async () => {
     const h = harness({ account: { holdSec: 120 } });
     const p = h.keeper.check('keepalive');
@@ -551,13 +569,13 @@ describe('A1-F9: the 60-s deadline covers opening and the menu, not the hold', (
     expect(stderr.join('')).not.toMatch(/Zeitlimit/);
   });
 
-  it('opening or the menu itself hanging longer than 60 s is still aborted', async () => {
+  it('opening or the menu itself hanging longer than 90 s is still aborted', async () => {
     const h = harness({ account: { holdSec: 120 } });
     h.plans.push({ state: waitForAbort });
     const p = h.keeper.check('keepalive');
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     expect(await p).toBe('error');
-    expect(stderr.join('')).toMatch(/Zeitlimit \(60 s\)/);
+    expect(stderr.join('')).toMatch(/Zeitlimit \(90 s\)/);
   });
 });
 
@@ -590,5 +608,108 @@ describe('AccountKeeper: a check started from outside', () => {
     await vi.advanceTimersByTimeAsync(2 * MIN);
     expect(h.store.read().history.map((c) => c.source)).toEqual(['page', 'start']);
     await h.keeper.stop();
+  });
+});
+
+// 12/2026: the session on the server got lost again and again; with QUIZBASE_EMAIL/QUIZBASE_PASSWORD the bot logs
+// in by itself through the login form (account.autoLogin) – before anyone is told.
+describe('AccountKeeper: logging in by itself (account.autoLogin)', () => {
+  const creds = { email: 'bot@example.org', password: 'geheim-1234' };
+
+  it('session gone → logs in on the same page → ok, no loss, no DM trigger', async () => {
+    const h = harness({ creds });
+    h.plans.push({ state: false, login: { ok: true } });
+    expect(await runCheck(h.keeper)).toBe('ok');
+    expect(h.calls.logins).toEqual([creds]);
+    const s = h.store.read();
+    expect(s.state).toBe('ok');
+    expect(s.history[0]).toMatchObject({ result: 'ok', relogin: 'ok', menu: false });
+    expect(h.changes.map((c) => c.after)).toEqual(['ok']);
+    const out = stderr.join('');
+    expect(out).toMatch(/Sitzung war weg – selbst neu angemeldet/);
+    expect(out).not.toContain('geheim-1234');
+    expect(out).not.toContain('bot@example.org');
+  });
+
+  it('the typical real loss: the page\'s refresh is refused (400), the login of its own fixes it → ok', async () => {
+    const h = harness({ creds });
+    h.plans.push({ state: false, during: (w) => w.onResponse({ url: REFRESH, status: 400 }), login: { ok: true } });
+    expect(await runCheck(h.keeper)).toBe('ok');
+    const s = h.store.read();
+    expect(s.state).toBe('ok');
+    expect(s.history[0]).toMatchObject({ result: 'ok', relogin: 'ok', refresh: { status: 400 } });
+    expect(h.changes.map((c) => c.after)).toEqual(['ok']);
+  });
+
+  it('without credentials nothing is tried: lost as before', async () => {
+    const h = harness({ creds: null });
+    h.plans.push({ state: false, login: { ok: true } });
+    expect(await runCheck(h.keeper)).toBe('lost');
+    expect(h.calls.logins).toEqual([]);
+    expect(h.store.read().history[0]!.relogin).toBeUndefined();
+  });
+
+  it('account.autoLogin false: nothing is tried', async () => {
+    const h = harness({ creds, account: { autoLogin: false } });
+    h.plans.push({ state: false, login: { ok: true } });
+    expect(await runCheck(h.keeper)).toBe('lost');
+    expect(h.calls.logins).toEqual([]);
+  });
+
+  it('refused e-mail/password: lost, and no further attempt until the restart', async () => {
+    const h = harness({ creds });
+    h.plans.push({ state: false, login: { ok: false, rejected: true, error: 'Anmeldedaten abgelehnt' } });
+    expect(await runCheck(h.keeper)).toBe('lost');
+    expect(h.store.read().history[0]).toMatchObject({ result: 'lost', relogin: 'rejected' });
+    expect(h.keeper.autoLogin.available).toBe(false);
+    expect(h.keeper.autoLogin.describe()).toMatch(/gestoppt bis zum Neustart \(Anmeldedaten abgelehnt\)/);
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    h.plans.push({ state: false, login: { ok: true } });
+    expect(await runCheck(h.keeper)).toBe('lost');
+    expect(h.calls.logins).toHaveLength(1);
+  });
+
+  it('a 400 on the page\'s password login (auth watch) stops it too', async () => {
+    const h = harness({ creds });
+    h.plans.push({
+      state: false,
+      during: (w) => w.onResponse({ url: `${SB}/token?grant_type=password`, status: 400, errorCode: 'invalid_credentials' }),
+      login: { ok: false, error: 'nach dem Anmelden weiter abgemeldet' },
+    });
+    await runCheck(h.keeper);
+    expect(h.keeper.autoLogin.available).toBe(false);
+    expect(h.keeper.autoLogin.describe()).toContain('invalid_credentials');
+  });
+
+  it('at most one attempt per autoLoginGapMin, three failures in a row stop it', async () => {
+    const h = harness({ creds, account: { autoLoginGapMin: 30 } });
+    h.plans.push({ state: false, login: { ok: null, error: 'Menü unklar' } }, { state: false, login: { ok: null } });
+    await runCheck(h.keeper);
+    await runCheck(h.keeper); // 30 s later: too soon
+    expect(h.calls.logins).toHaveLength(1);
+    expect(h.store.read().history[1]!.relogin).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      await vi.advanceTimersByTimeAsync(31 * MIN);
+      h.plans.push({ state: false, login: { ok: null } });
+      await runCheck(h.keeper);
+    }
+    expect(h.calls.logins).toHaveLength(3);
+    expect(h.keeper.autoLogin.available).toBe(false);
+    expect(h.keeper.autoLogin.describe()).toMatch(/3 Versuche ohne Erfolg/);
+  });
+
+  it('relogin() for the lobby and the board editor: true / false / null (not tried)', async () => {
+    const h = harness({ creds });
+    expect(await h.keeper.relogin({ login: async () => ({ ok: true }) }, 'lobby')).toBe(true);
+    expect(await h.keeper.relogin({ login: async () => ({ ok: true }) }, 'board-create')).toBeNull(); // within the gap
+    await vi.advanceTimersByTimeAsync(31 * MIN);
+    expect(await h.keeper.relogin({ login: async () => ({ ok: false }) }, 'lobby')).toBe(false);
+  });
+
+  it('credentials only from the environment, both needed', () => {
+    const a = cfg().account;
+    expect(loginCredentials(a, { QUIZBASE_EMAIL: ' bot@example.org ', QUIZBASE_PASSWORD: 'pw-123456' })).toEqual({ email: 'bot@example.org', password: 'pw-123456' });
+    expect(loginCredentials(a, { QUIZBASE_EMAIL: 'bot@example.org' })).toBeNull();
+    expect(loginCredentials(cfg({ emailEnv: 'MAIL', passwordEnv: 'PW' }).account, { MAIL: 'a@b.c', PW: 'x' })).toEqual({ email: 'a@b.c', password: 'x' });
   });
 });

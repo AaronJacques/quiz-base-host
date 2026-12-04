@@ -43,6 +43,8 @@ export interface BoardStudioOptions {
   auth?: ResponseWatch;
   /** Login state seen in the board editor (true = board saved, false = not logged in). */
   onLogin?: (ok: boolean | null, source: 'board-create') => void;
+  /** Session gone for sure: log in on the editor page (the account keeper's `relogin`). */
+  relogin?: (page: BoardEditorPage) => Promise<boolean | null>;
 }
 
 /** Generator + local register + quiz-base editor in the logged-in browser profile. */
@@ -107,7 +109,9 @@ export class QuizBaseBoardStudio implements BoardStudio {
       await driver.open(this.config.baseUrl);
       let res;
       try {
-        res = await writeBoard(new BoardEditorPage(driver, this.config.baseUrl), board, { onProgress });
+        const page = new BoardEditorPage(driver, this.config.baseUrl);
+        const relogin = this.opts.relogin;
+        res = await writeBoard(page, board, { onProgress, ...(relogin ? { relogin: () => relogin(page) } : {}) });
       } catch (e) {
         if (!(e instanceof NotLoggedInError)) throw e;
         this.reportLogin(false);

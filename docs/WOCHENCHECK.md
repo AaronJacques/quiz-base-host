@@ -46,7 +46,7 @@ Zeigt Container, ausgerollten Commit, quiz-base-Anmeldung, gezählte Warnungen u
 | Alles grün, Server ≠ `main` (Commits nicht ausgerollt) | Ausrollen (Schritt 6). |
 | Smoke oder Server-Log zeigt eine geänderte quiz-base-Seite | Beheben (unten), dann Schritt 6. |
 | Test rot ohne Bezug zu quiz-base | Nur beheben, wenn es klar ein kleiner Fehler ist, sonst melden. |
-| quiz-base-Anmeldung verloren | **Nur melden.** Neu anmelden kann nur die Spielleitung: `npx qbhost login --server quizmaster-vps`. Nie selbst Zugangsdaten eingeben. |
+| quiz-base-Anmeldung verloren | **Nur melden.** Normalerweise meldet sich der Bot selbst neu an (`account.autoLogin` mit `QUIZBASE_EMAIL`/`QUIZBASE_PASSWORD` in der Server-`.env`). Steht der Verlust trotzdem da, den Grund aus dem Log nennen (`Selbst-Anmeldung …`). Neu anmelden kann dann nur die Spielleitung: `npx qbhost login --server quizmaster-vps` bzw. die `.env` prüfen. Nie selbst Zugangsdaten eingeben oder die `.env` lesen. |
 | Server nicht erreichbar, Container hängt, Platte voll, Discord-Token, API-Schlüssel, Server-Config | Nur melden. |
 
 **Beheben einer geänderten Seite** (Vorbild: Board-Karten und Warteraum 12/2026, siehe `docs/SITE-NOTES.md`):
