@@ -39,7 +39,8 @@
     "probe": "tsx src/cli.ts probe",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "smoke": "tsx tools/smoke/game.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

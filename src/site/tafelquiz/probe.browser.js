@@ -162,7 +162,20 @@
     });
   },
 
+  /**
+   * Waiting room (host). Since 12/2026: ul[aria-label=Spieler] > li, name in span[title], status "Bereit" /
+   * "Wartet...", button "Aktionen für <Name>". Before: one button[aria-label="<Name> kicken"] per player.
+   */
   lobbyPlayers() {
+    const rows = this.all('main ul[aria-label=Spieler] > li');
+    if (rows.length) {
+      return rows.map((li) => {
+        const nameEl = li.querySelector('span[title]');
+        const act = li.querySelector('button[aria-label^="Aktionen für "]');
+        const name = nameEl ? nameEl.getAttribute('title') : act ? act.getAttribute('aria-label').replace(/^Aktionen für /, '') : this.t(li);
+        return { name: name, score: 0, isTurn: false, hasBuzzed: false, ready: !/Wartet/i.test(this.t(li)) };
+      });
+    }
     return this.all('button[aria-label$=" kicken"]').map((b) => {
       const name = b.getAttribute('aria-label').replace(/ kicken$/, '');
       const row = b.closest('li') || b.parentElement.parentElement;
