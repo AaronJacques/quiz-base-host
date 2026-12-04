@@ -5,7 +5,7 @@ import type { BrowserDriver } from '../src/browser/driver.ts';
 import { ConfigSchema } from '../src/config.ts';
 import { setLogLevel } from '../src/core/logger.ts';
 import { NotLoggedInError, OwnBoardsUnavailableError } from '../src/site/errors.ts';
-import { createLobbyWithOwnBoard } from '../src/site/lobby.ts';
+import { createLobbyWithOwnBoard, LOBBY_HELPERS } from '../src/site/lobby.ts';
 
 setLogLevel('error');
 
@@ -48,21 +48,22 @@ class FakeLobbyDriver implements BrowserDriver {
     if (expr.endsWith('.account()')) {
       return r({ menuOpen: this.menuOpen, loggedIn: this.menuOpen ? this.scene.menu : null, labels: [] });
     }
-    // Lobby wizard helpers.
-    if (expr.includes(`clickButton('Eigenes Board verwenden').ok`)) {
+    // Lobby wizard helpers: match the call only (the helper definitions contain every method name).
+    const c = expr.startsWith(LOBBY_HELPERS) ? expr.slice(LOBBY_HELPERS.length) : expr;
+    if (c.includes(`clickButton('Eigenes Board verwenden').ok`)) {
       this.calls.push('own?');
       if (this.scene.buttonThrows) throw new Error('Execution context was destroyed');
       return r(this.scene.button);
     }
-    if (expr.includes('boardTitles().includes(')) return r(true);
-    if (expr.includes('clickButton("Tafelquiz", true)')) return r({ ok: true });
-    if (expr.includes('heading()==="Tafelquiz"')) return r(true);
-    if (expr.includes('boardTitles().some(')) return r(true);
-    if (expr.includes('pickBoard(')) return r({ ok: true, title: 'Mein Board' });
-    if (expr.includes(`clickButton('Board verwenden', true)`)) return r({ ok: true });
-    if (expr.includes(`heading()==='Board Vorschau'`)) return r(true);
-    if (expr.includes(`clickButton('Lobby erstellen')`)) return r({ ok: true });
-    if (expr.includes(`heading()==='Lobby Warteraum'`)) return r(true);
+    if (c.includes('boardTitles().includes(')) return r(true);
+    if (c.includes('clickButton("Tafelquiz", true)')) return r({ ok: true });
+    if (c.includes('heading()==="Tafelquiz"')) return r(true);
+    if (c.includes('ownListed(')) return r(true);
+    if (c.includes('pickBoard(')) return r({ ok: true, title: 'Mein Board' });
+    if (c.includes(`clickButton('Board verwenden', true)`)) return r({ ok: true });
+    if (c.includes(`heading()==='Board Vorschau'`)) return r(true);
+    if (c.includes(`clickButton('Lobby erstellen')`)) return r({ ok: true });
+    if (c.includes(`heading()==='Lobby Warteraum'`)) return r(true);
     throw new Error(`unerwartet: ${expr.slice(-80)}`);
   }
 }
