@@ -61,6 +61,8 @@ export interface AccountSource {
   onChange(cb: (status: LoginStatus, change: LoginChange) => void): () => void;
   /** A loss DM went out (one per loss, also across restarts). */
   markNotified(at: number): void;
+  /** Logging in by itself (account.autoLogin): "an" or why not – for the loss DM. */
+  readonly autoLogin?: { describe(): string };
 }
 
 export interface VoiceKit {
@@ -1281,7 +1283,7 @@ export class QuizBot {
     const acc = this.d.account;
     const s = this.accountStatus();
     if (!acc || !s || this.shuttingDown || s.state !== 'lost' || s.notifiedLostAt !== null) return;
-    const delivered = await this.dmOwners(lossText(s, source, acc.loginCommand, this.prefix));
+    const delivered = await this.dmOwners(lossText(s, source, acc.loginCommand, this.prefix, Date.now(), acc.autoLogin?.describe()));
     const n = this.lossNotice;
     if (delivered > 0) {
       n.tries = 0;
@@ -1809,11 +1811,21 @@ function lossSource(s: LoginStatus): string {
  * The loss DM: when and where it was noticed, the command to log in again, what still works. Only times, sources,
  * status codes and Supabase error codes – never game content, solutions, editor links or URLs (rule 5).
  */
-export function lossText(s: LoginStatus, source: string, loginCommand: string, prefix: string, now = Date.now()): string {
+export function lossText(s: LoginStatus, source: string, loginCommand: string, prefix: string, now = Date.now(), autoLogin?: string): string {
   const refresh = [...s.authHistory].reverse().find((a) => a.kind === 'refresh');
   const why = refresh && REFUSED.has(refresh.status) ? `, Grund: Erneuerung abgelehnt (${refresh.status}${refresh.code ? ` ${refresh.code}` : ''})` : '';
+  const relogin = [...s.history].reverse().find((c) => c.relogin)?.relogin;
+  const self =
+    relogin === 'rejected'
+      ? 'Selbst-Anmeldung: quiz-base hat E-Mail/Passwort abgelehnt – QUIZBASE_EMAIL/QUIZBASE_PASSWORD in der .env prüfen.'
+      : relogin === 'failed'
+        ? 'Selbst-Anmeldung hat nicht geklappt.'
+        : autoLogin && autoLogin !== 'an'
+          ? `Selbst-Anmeldung ${autoLogin}.`
+          : null;
   return [
     `⚠️ **quiz-base-Anmeldung verloren** (bemerkt ${when(s.lostAt ?? now, now)} · ${loginSourceLabel(source)}).`,
+    ...(self ? [self] : []),
     `Eigene Boards (\`${prefix} neu <eigenes Board>\`, \`${prefix} erstellen … anlegen\`) gehen erst nach einer neuen Anmeldung: \`${loginCommand}\``,
     `Öffentliche Boards gehen weiter. Zuletzt angemeldet: ${s.lastOkAt ? when(s.lastOkAt, now) : 'unbekannt'}${why}.`,
     'Anleitung: docs/DEPLOY.md → „quiz-base-Anmeldung auf dem Server“.',

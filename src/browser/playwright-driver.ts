@@ -165,6 +165,10 @@ export class PlaywrightDriver implements BrowserDriver {
     return this.p.url();
   }
 
+  async quiesce(maxMs = 5000): Promise<void> {
+    if (this.opts.watch && this.context) await this.settle(maxMs);
+  }
+
   async evaluate<T>(expression: string): Promise<T> {
     return parseJsonResult<T>(await this.p.evaluate(jsonWrap(expression)));
   }

@@ -405,7 +405,7 @@ export async function runRemoteLoginStdio(
     await driver.open(config.baseUrl);
     const page = new BoardEditorPage(driver, config.baseUrl);
     await sleep(1500);
-    if (!stopped && (await page.loginState()) === true) {
+    if (!stopped && (await page.loginState({ confirm: false })) === true) {
       console.error('✅ Schon bei quiz-base angemeldet. Profil bleibt gespeichert.');
       relay.done();
       await driver.close().catch(() => {});

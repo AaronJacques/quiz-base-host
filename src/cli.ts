@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { parseArgs } from 'node:util';
-import { formatLoginHistory, formatLoginStatus, LoginStatusStore, loginStatusIcon } from './account.ts';
+import { AutoLogin, formatLoginHistory, formatLoginStatus, loginCredentials, LoginStatusStore, loginStatusIcon } from './account.ts';
 import { runHost } from './app.ts';
 import { BOARD_CLI_OPTIONS, runBoardCreate, runBoardDelete, runLogin } from './board-cli.ts';
 import { runDiscordBot } from './discord/index.ts';
@@ -211,6 +211,7 @@ switch (command) {
       const tail = status.state === 'unknown' && !status.lastCheckAt ? ' (läuft der Bot?)' : '';
       console.log(`${loginStatusIcon(status)} ${formatLoginStatus(status, now, config.account.loginCommand)}${tail}`);
       for (const line of formatLoginHistory(status, now, 5)) console.log(`     ${line}`);
+      console.log(`ℹ️  Selbst-Anmeldung bei Verlust: ${new AutoLogin(config.account, loginCredentials(config.account)).describe()}`);
     }
     if (config.llm.provider === 'claude-cli') {
       await check('Claude CLI', async () => {

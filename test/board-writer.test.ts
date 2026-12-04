@@ -101,6 +101,28 @@ describe('writeBoard (Board-Editor)', () => {
     expect(page.log).toEqual([]);
   });
 
+  it('ohne Login, aber Selbst-Anmeldung klappt: Board wird gespeichert', async () => {
+    const page = new FakeBoardEditorPage();
+    page.loggedIn = false;
+    let tried = 0;
+    const relogin = async () => {
+      tried++;
+      page.loggedIn = true;
+      return true;
+    };
+    await writeBoard(page, board(), { ...fast, relogin });
+    expect(tried).toBe(1);
+    expect(page.saved).not.toBeNull();
+  });
+
+  it('ohne Login, Selbst-Anmeldung scheitert: NotLoggedInError wie bisher', async () => {
+    const page = new FakeBoardEditorPage();
+    page.loggedIn = false;
+    const err = await writeBoard(page, board(), { ...fast, relogin: async () => false }).catch((e) => e);
+    expect(err).toBeInstanceOf(NotLoggedInError);
+    expect(page.saved).toBeNull();
+  });
+
   it('unklarer Login (null) ist nie „abgemeldet“: es geht weiter', async () => {
     const page = new FakeBoardEditorPage();
     const loginState = vi.spyOn(page, 'loginState').mockResolvedValue(null);

@@ -16,6 +16,11 @@ export interface BrowserDriver {
    * The value must be JSON-serialisable.
    */
   evaluate<T>(expression: string): Promise<T>;
+  /**
+   * Waits until the page's watched requests (a token refresh) have finished, ≤ maxMs (Playwright with a watch only).
+   * Call it before navigating away: a reload in the middle of a refresh can lose the new session.
+   */
+  quiesce?(maxMs?: number): Promise<void>;
   /** Save a PNG of the visible page; returns the file path. */
   screenshot(file: string): Promise<string>;
   close(): Promise<void>;

@@ -354,6 +354,17 @@ export const ConfigSchema = z.object({
       statusFile: z.string().default('.qbhost/login-status.json'),
       /** Befehl, den Hinweise und DMs zum Neuanmelden nennen (Server: "npx qbhost login --server <ssh-host>"). */
       loginCommand: z.string().default('npx qbhost login'),
+      /**
+       * Selbst neu anmelden, wenn die Sitzung weg ist (Wächter, Lobby mit eigenem Board, Board-Anlage) – nur wenn
+       * E-Mail und Passwort in der Umgebung stehen (`emailEnv`/`passwordEnv`, z.B. in `.env`). Nie in der Config-Datei.
+       */
+      autoLogin: z.boolean().default(true),
+      /** Umgebungsvariable mit der E-Mail des quiz-base-Kontos des Bots. */
+      emailEnv: z.string().default('QUIZBASE_EMAIL'),
+      /** Umgebungsvariable mit dem Passwort (wird in Logs immer geschwärzt). */
+      passwordEnv: z.string().default('QUIZBASE_PASSWORD'),
+      /** Höchstens ein Selbst-Anmeldeversuch in so vielen Minuten. Nach abgelehnten Anmeldedaten keiner mehr bis zum Neustart. */
+      autoLoginGapMin: z.number().int().min(1).default(30),
     })
     .prefault({}),
 });

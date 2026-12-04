@@ -70,6 +70,9 @@ export const LOBBY_HELPERS = `({
   mainText(){ return this.t(document.querySelector('main')) },
 })`;
 
+/** How long the wizard waits for "Eigenes Board verwenden" (it shows once the page has renewed its session). */
+const OWN_BUTTON_WAIT_MS = 12_000;
+
 async function call<T>(driver: BrowserDriver, expr: string): Promise<T> {
   return driver.evaluate<T>(`${LOBBY_HELPERS}.${expr}`);
 }
@@ -102,22 +105,43 @@ export async function createLobbyWithPublicBoard(
 /**
  * Creates a Tafelquiz lobby with one of the account's own boards (needs the quiz-base login in
  * the browser profile): format → "Eigenes Board verwenden" → board → preview → waiting room.
+ *
+ * `relogin`: the session is gone for sure – log in on this page (account.autoLogin) and run the wizard once more.
+ * Returns true/false like AccountKeeper.relogin, null = not tried.
  */
-export async function createLobbyWithOwnBoard(driver: BrowserDriver, baseUrl: string, boardTitle: string): Promise<void> {
+export async function createLobbyWithOwnBoard(
+  driver: BrowserDriver,
+  baseUrl: string,
+  boardTitle: string,
+  opts: { relogin?: (page: BoardEditorPage) => Promise<boolean | null> } = {},
+): Promise<void> {
   log.info(`Erstelle Lobby: Tafelquiz / eigenes Board "${boardTitle}"`);
   await openFormat(driver, baseUrl, 'Tafelquiz');
-  // The button appears only when logged in. A missing button alone is no proof (slow page, changed wizard, a
-  // failing evaluate) – the user menu decides, with the same robust check as everywhere else.
-  const own = await until(driver, `clickButton('Eigenes Board verwenden').ok`, 5000);
+  // The button appears only once the page knows the account – after renewing an expired session, which on the
+  // small server took up to ~10 s. A missing button alone is no proof (slow page, changed wizard, a failing
+  // evaluate) – the user menu decides, with the same robust check as everywhere else.
+  let own = await until(driver, `clickButton('Eigenes Board verwenden').ok`, OWN_BUTTON_WAIT_MS);
   if (!own) {
-    const loggedIn = await new BoardEditorPage(driver, baseUrl).loginState().catch(() => null);
-    if (loggedIn === false) throw new NotLoggedInError('„Eigenes Board verwenden“ fehlt – nicht bei quiz-base angemeldet.');
-    throw new OwnBoardsUnavailableError(
-      loggedIn
-        ? '„Eigenes Board verwenden“ fehlt, obwohl der Bot bei quiz-base angemeldet ist – hat sich die Seite geändert? Gleich noch einmal versuchen.'
-        : '„Eigenes Board verwenden“ fehlt, und die Anmeldung ist gerade nicht sicher erkennbar. Gleich noch einmal versuchen.',
-      loggedIn,
-    );
+    const page = new BoardEditorPage(driver, baseUrl);
+    let loggedIn = await page.loginState().catch(() => null);
+    if (loggedIn === false && opts.relogin) {
+      const again = await opts.relogin(page).catch(() => false);
+      if (again === true) loggedIn = true;
+    }
+    if (loggedIn === true) {
+      // Renewed meanwhile or logged in again: the wizard once more from the start.
+      await openFormat(driver, baseUrl, 'Tafelquiz');
+      own = await until(driver, `clickButton('Eigenes Board verwenden').ok`, OWN_BUTTON_WAIT_MS);
+    }
+    if (!own) {
+      if (loggedIn === false) throw new NotLoggedInError('„Eigenes Board verwenden“ fehlt – nicht bei quiz-base angemeldet.');
+      throw new OwnBoardsUnavailableError(
+        loggedIn
+          ? '„Eigenes Board verwenden“ fehlt, obwohl der Bot bei quiz-base angemeldet ist – hat sich die Seite geändert? Gleich noch einmal versuchen.'
+          : '„Eigenes Board verwenden“ fehlt, und die Anmeldung ist gerade nicht sicher erkennbar. Gleich noch einmal versuchen.',
+        loggedIn,
+      );
+    }
   }
   await sleep(400);
   const listed = await until(driver, `ownListed(${JSON.stringify(boardTitle)})`, 15000);

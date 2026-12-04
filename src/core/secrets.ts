@@ -1,6 +1,6 @@
 /**
  * Keeps secrets out of log lines that print foreign text (error messages, stacks). Secrets only ever come from the
- * environment (`.env`): the configured names (`discord.tokenEnv`, `voice.deepgram.keyEnv`), the well-known ones and
+ * environment (`.env`): the configured names (`discord.tokenEnv`, `voice.deepgram.keyEnv`, `account.passwordEnv`), the well-known ones and
  * every variable whose name ends in TOKEN, API_KEY, SECRET or PASSWORD.
  */
 
@@ -8,16 +8,17 @@
 export interface SecretNames {
   discord?: { tokenEnv?: string };
   voice?: { deepgram?: { keyEnv?: string } };
+  account?: { passwordEnv?: string };
 }
 
-const KNOWN = ['DISCORD_TOKEN', 'ANTHROPIC_API_KEY', 'DEEPGRAM_API_KEY'];
+const KNOWN = ['DISCORD_TOKEN', 'ANTHROPIC_API_KEY', 'DEEPGRAM_API_KEY', 'QUIZBASE_PASSWORD'];
 const SECRET_NAME = /(^|_)(TOKEN|API_?KEY|SECRET|PASSWORD|PASSWD)$/i;
 /** Shorter values are not treated as secrets (they would blank out ordinary words). */
 const MIN_LENGTH = 8;
 
 /** Values of all secret environment variables that are set. */
 export function secretValues(config: SecretNames = {}, env: NodeJS.ProcessEnv = process.env): string[] {
-  const names = new Set([...KNOWN, config.discord?.tokenEnv, config.voice?.deepgram?.keyEnv].filter((n): n is string => !!n));
+  const names = new Set([...KNOWN, config.discord?.tokenEnv, config.voice?.deepgram?.keyEnv, config.account?.passwordEnv].filter((n): n is string => !!n));
   for (const name of Object.keys(env)) if (SECRET_NAME.test(name)) names.add(name);
   const values: string[] = [];
   for (const name of names) {

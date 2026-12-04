@@ -12,6 +12,8 @@ export interface WriteOptions {
   /** Poll interval while waiting for a step. */
   pollMs?: number;
   onProgress?: (text: string) => void;
+  /** The session is gone for sure: log in on this page (account.autoLogin); true = logged in again. */
+  relogin?: () => Promise<boolean | null>;
 }
 
 export interface WriteResult {
@@ -51,9 +53,17 @@ export async function writeBoard(port: BoardEditorPort, board: GeneratedBoard, o
   opts.onProgress?.('🌐 Öffne den Board-Editor auf quiz-base …');
   await port.start();
   await waitFor((s) => s.templates.includes('Benutzerdefiniert'), 'Board-Editor lädt nicht');
-  const loggedIn = await port.loginState();
+  let loggedIn = await port.loginState();
+  if (loggedIn === false && opts.relogin) {
+    if ((await opts.relogin().catch(() => false)) === true) {
+      loggedIn = true;
+      await port.start();
+    }
+  }
   // Only a sure "logged out" stops here; null (unclear) goes on – saving fails later if it really is logged out.
   if (loggedIn === false) throw new NotLoggedInError('Nicht bei quiz-base angemeldet.');
+  // The login check may have reloaded the editor (a "logged out" is confirmed on a fresh page).
+  await waitFor((s) => s.templates.includes('Benutzerdefiniert'), 'Board-Editor lädt nicht');
   await step(port.chooseTemplate('Benutzerdefiniert'), 'Template wählen');
 
   // Step 2: number of boards.

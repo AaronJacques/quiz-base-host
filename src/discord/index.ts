@@ -88,10 +88,15 @@ export async function startDiscordBot(config: Config, opts: DiscordBotOptions = 
     config,
     store: new GuildStore(config.discord.dataDir),
     // Discord games have no terminal/web channel – the chat is the interface.
-    createSession: (cfg) => createSession(cfg, { auth: keeper.authWatch('game'), onLogin: (ok) => keeper.report(ok, 'lobby') }),
+    createSession: (cfg) =>
+      createSession(cfg, { auth: keeper.authWatch('game'), onLogin: (ok) => keeper.report(ok, 'lobby'), relogin: (page) => keeper.relogin(page, 'lobby') }),
     listBoards: opts.listBoards ?? ((query) => fetchPublicBoards(config, query)),
     voice,
-    boards: createBoards(config, { auth: keeper.authWatch('board'), onLogin: (ok) => keeper.report(ok, 'board-create') }),
+    boards: createBoards(config, {
+      auth: keeper.authWatch('board'),
+      onLogin: (ok) => keeper.report(ok, 'board-create'),
+      relogin: (page) => keeper.relogin(page, 'board-create'),
+    }),
     account: keeper,
   });
   try {

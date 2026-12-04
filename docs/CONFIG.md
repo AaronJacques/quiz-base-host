@@ -207,9 +207,13 @@ Das quiz-base-Konto des Bots (eigene Boards). Der Bot hält die Anmeldung im Lee
 | `keepAliveJitterMin` | `30` | Zufällige Verschiebung je Lauf, ± Minuten. |
 | `startCheckDelaySec` | `120` | Erste Prüfung so viele Sekunden nach dem Start (Sprachmodelle laden zuerst). Läuft vorher ein Spiel, entfällt sie; dann zählt die Prüfung nach dem Spiel. |
 | `afterGameCheckSec` | `60` | Prüfung so viele Sekunden nach jedem Spiel, sobald der Bot im Leerlauf ist. `0` = keine. |
-| `holdSec` | `20` | So lange bleibt die Seite nach dem Lesen des Menüs höchstens offen, wenn keine Erneuerung zu sehen ist (5–120). Zählt nicht zum Zeitlimit von 60 s für Öffnen und Menü. |
+| `holdSec` | `20` | So lange bleibt die Seite nach dem Lesen des Menüs höchstens offen, wenn keine Erneuerung zu sehen ist (5–120). Zählt nicht zum Zeitlimit von 90 s für Öffnen und Menü. |
 | `statusFile` | `.qbhost/login-status.json` | Anmeldestatus mit Zeitstempeln, Statuscodes und Fehlercodes der Seite. Ohne Tokens, Cookies und URLs. `qbhost doctor` zeigt ihn. |
 | `loginCommand` | `npx qbhost login` | Befehl, den Hinweise, `!quiz status` und die DM bei Verlust zum Neuanmelden nennen. Auf dem Server: `"npx qbhost login --server <ssh-host>"`. |
+| `autoLogin` | `true` | Selbst neu anmelden, wenn die Sitzung weg ist (Wächter, Lobby mit eigenem Board, Board-Anlage). Wirkt nur, wenn E-Mail und Passwort in der Umgebung stehen (`emailEnv`/`passwordEnv`, z.B. in `.env`), nie aus dieser Datei. Siehe [DEPLOY.md](DEPLOY.md#selbst-anmeldung). |
+| `emailEnv` | `QUIZBASE_EMAIL` | Umgebungsvariable mit der E-Mail des quiz-base-Kontos des Bots. |
+| `passwordEnv` | `QUIZBASE_PASSWORD` | Umgebungsvariable mit dem Passwort. Wird in allen Logs geschwärzt. |
+| `autoLoginGapMin` | `30` | Höchstens ein Selbst-Anmeldeversuch in so vielen Minuten. Nach abgelehnten Anmeldedaten oder drei Fehlversuchen in Folge keiner mehr bis zum Neustart. |
 
 ## Spielregeln (zur Laufzeit änderbar)
 

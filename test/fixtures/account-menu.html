@@ -1,0 +1,55 @@
+<!-- Minimal stand-in for quiz-base's header user menu (docs/SITE-NOTES.md „Account“), for test/account-menu.test.ts.
+     State in localStorage: auth = in | out. slow = 1: the page shows "logged out" for 10 s after loading, then renews
+     the session (like the page with an expired access token on the small server) and shows the account.
+     Login form: e-mail bot@example.org + password "richtig" logs in (menu closes), anything else shows an error.
+     loads counts page loads (to see the reload of loginState's confirmation). -->
+<html>
+  <head><meta charset="utf-8" /></head>
+  <body>
+    <header><button aria-label="Benutzermenu" id="menu-btn">☰</button><div id="menu" hidden></div></header>
+    <main><h1>Board erstellen</h1><p>Schritt 1 von 4</p></main>
+    <script>
+      (() => {
+        localStorage.loads = String(Number(localStorage.loads || 0) + 1);
+        const menu = document.getElementById('menu');
+        let error = '';
+        const loggedIn = () => localStorage.auth === 'in';
+        function render() {
+          if (loggedIn()) {
+            menu.innerHTML = '<button>Profil</button><button>Meine Boards</button><button>Abmelden</button>';
+          } else {
+            menu.innerHTML =
+              '<form onsubmit="return false"><input type="email" placeholder="deine@email.com"><input type="password">' +
+              '<button type="submit">Anmelden</button>' + (error ? '<p>' + error + '</p>' : '') +
+              '<a>Passwort vergessen?</a></form>';
+          }
+        }
+        document.getElementById('menu-btn').addEventListener('click', () => {
+          menu.hidden = !menu.hidden;
+          render();
+        });
+        menu.addEventListener('click', (e) => {
+          if (!(e.target instanceof HTMLButtonElement) || e.target.textContent !== 'Anmelden') return;
+          const mail = menu.querySelector('input[type=email]').value;
+          const pass = menu.querySelector('input[type=password]').value;
+          setTimeout(() => {
+            if (mail === 'bot@example.org' && pass === 'richtig') {
+              localStorage.auth = 'in';
+              error = '';
+              menu.hidden = true; // quiz-base closes the menu after logging in
+            } else error = 'Ungültige Anmeldedaten';
+            render();
+          }, 400);
+        });
+        if (localStorage.slow === '1' && !loggedIn()) {
+          setTimeout(() => {
+            localStorage.auth = 'in';
+            localStorage.slow = '0';
+            render();
+          }, 10000);
+        }
+        render();
+      })();
+    </script>
+  </body>
+</html>

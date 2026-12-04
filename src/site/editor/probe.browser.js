@@ -89,6 +89,37 @@
     return { menuOpen: menuOpen, loggedIn: menuOpen ? !loginForm && found.length > 0 : null, labels: found };
   },
 
+  /**
+   * The login form of the OPEN user menu (logged out): input[type=email], input[type=password], button "Anmelden".
+   * Writes the given values (the bot's own credentials from its environment) and never reads any field back.
+   */
+  fillLogin(email, password) {
+    const mail = this.one('input[type=email]');
+    const pass = this.one('input[type=password]');
+    if (!mail || !pass) return { ok: false, error: 'Login-Formular fehlt' };
+    this.setInput(mail, email);
+    this.setInput(pass, password);
+    return { ok: true };
+  },
+  submitLogin() {
+    const pass = this.one('input[type=password]');
+    if (!pass) return { ok: false, error: 'Login-Formular fehlt' };
+    const form = pass.closest('form');
+    const b = this.btn('Anmelden', form || undefined) || this.btn('Anmelden');
+    if (!b) return { ok: false, error: 'Button fehlt: Anmelden' };
+    if (b.disabled) return { ok: false, error: 'Button gesperrt: Anmelden' };
+    b.click();
+    return { ok: true };
+  },
+  /** After "Anmelden": is the form still there, and does it show an error? Returns only fixed words, no field values. */
+  loginOutcome() {
+    const pass = this.one('input[type=password]');
+    if (!pass) return { form: false, rejected: false };
+    const box = pass.closest('form') || (pass.parentElement && pass.parentElement.parentElement) || document.body;
+    const text = this.t(box);
+    return { form: true, rejected: /falsch|ungültig|ungueltig|invalid|nicht korrekt|incorrect|fehlgeschlagen|stimmen nicht/i.test(text) };
+  },
+
   // ───────────────────────── editor: reading ─────────────────────────
   state() {
     const main = document.querySelector('main') || document.body;

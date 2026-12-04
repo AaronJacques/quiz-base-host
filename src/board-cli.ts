@@ -28,7 +28,7 @@ export async function runLogin(config: Config): Promise<void> {
     await driver.open(config.baseUrl);
     const page = new BoardEditorPage(driver, config.baseUrl);
     await sleep(1500);
-    if ((await page.loginState()) === true) {
+    if ((await page.loginState({ confirm: false })) === true) {
       await driver.close();
       recordLogin(config, true, t0);
       console.log('✅ Schon bei quiz-base angemeldet. Profil bleibt gespeichert.');
@@ -86,7 +86,7 @@ export async function watchLogin(page: BoardEditorPage, until: number, stop: () 
     } else if (formSeen) {
       // quiz-base closes the menu after logging in – check once by opening it briefly.
       formSeen = false;
-      detected = (await page.loginState().catch(() => null)) === true;
+      detected = (await page.loginState({ confirm: false }).catch(() => null)) === true;
     }
     if (detected) {
       await sleep(1500);
