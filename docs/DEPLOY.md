@@ -70,6 +70,8 @@ docker compose -f app/deploy/compose.yml restart bot        # Neustart
 docker compose -f app/deploy/compose.yml exec bot node_modules/.bin/tsx src/cli.ts doctor   # Selbstdiagnose
 ```
 
+- **Ausrollen vom Mac** (solange der Deploy-Job den Server nicht erreicht): `bash tools/vps/deploy.sh [ref]` lädt `git archive` von `main` (bzw. `ref`) nach `app.new` und startet `deploy/remote-deploy.sh`. Es verweigert, wenn der Bot in den letzten 30 min aktiv war (Exit 3, `FORCE=1` erzwingt). Vorher sichert es die Logs des alten Containers nach `data/logs/` (die letzten 8) und schreibt den Commit nach `app/REVISION`.
+- **Zustand prüfen:** `bash tools/vps/check.sh [Tage]` zeigt Container, ausgerollten Commit, quiz-base-Anmeldung, gezählte Warnungen und Fehler sowie die letzten Lobbys. Wöchentlich automatisch: [WOCHENCHECK.md](WOCHENCHECK.md).
 - **Deploy während eines Spiels:** Ein laufendes Spiel wird beim Neustart beendet (Docker gibt dem Bot 60 s, es auf quiz-base sauber zu schließen und die Browser zu schließen). Pushes auf `main` also nicht mitten in einer Runde.
 - **Rollback von Hand:** `mv app app.bad && mv app.prev app && docker image tag quizmaster:prev quizmaster:latest && docker compose -f app/deploy/compose.yml up -d --no-build`
 - **Kleine Server:** siehe [unten](#kleine-server). Nach einer Änderung von `qbhost.config.json` prüft der Container beim nächsten Start die Sprachmodelle und lädt neue nach (vorhandene werden übersprungen). Erzwingen: `data/voice/.ready` löschen.

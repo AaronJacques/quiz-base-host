@@ -32,7 +32,7 @@ Hinweise für KI-Agenten (Claude Code, Codex, …), die an diesem Repo arbeiten.
 | `src/board-studio.ts` | Generator + Register + Board-Editor zusammenstecken | alles |
 | `src/app.ts`, `src/cli.ts`, `src/board-cli.ts` | Composition Root / CLI | alles |
 
-Ausführlich: `docs/ARCHITECTURE.md`. DOM-Fakten: `docs/SITE-NOTES.md`. Discord-Bedienung: `docs/DISCORD.md`. Sprache: `docs/VOICE.md`.
+Ausführlich: `docs/ARCHITECTURE.md`. DOM-Fakten: `docs/SITE-NOTES.md`. Discord-Bedienung: `docs/DISCORD.md`. Sprache: `docs/VOICE.md`. Server-Betrieb: `docs/DEPLOY.md`, wöchentlicher Check: `docs/WOCHENCHECK.md`.
 
 ## Regeln für Änderungen
 
