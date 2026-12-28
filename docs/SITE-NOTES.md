@@ -1,4 +1,4 @@
-# quiz-base.de – DOM-Notizen (Stand: 12.11.2026)
+# quiz-base.de – DOM-Notizen (Stand: 28.12.2026)
 
 Live erkundet mit Host + 2 Testspielern. Diese Datei dokumentiert, worauf `src/site/tafelquiz/probe.browser.js` sich verlässt. Ändert quiz-base das Layout: `npx qbhost probe` ausführen, mit dieser Datei vergleichen, Probe anpassen.
 
@@ -9,7 +9,38 @@ Live erkundet mit Host + 2 Testspielern. Diese Datei dokumentiert, worauf `src/s
 - Kein Chat im Spiel. Spieler kommunizieren mit dem Host per Voice (Discord).
 - Robuste Anker: `aria-label`s, `title`, `data-testid`, sichtbare Button-Texte.
 
-## Lobby erstellen (`/create-lobby`, Client-State ohne URL-Wechsel)
+## Relaunch vom 26.12.2026 (live geprüft 28.12.2026)
+
+quiz-base hat jede Ansicht neu gebaut („Das neue Quiz-Base“, `/neuigkeiten`). Dieser Abschnitt gilt. Die Abschnitte danach beschreiben den Stand davor; was dort über Abläufe steht (Zugwechsel, Verzögerungen, Spielende), gilt weiter, die Selektoren nicht. Die Probe versteht das alte Markup noch, wo das billig war.
+
+**Lobby** (`src/site/lobby.ts`)
+
+- `/create-lobby` gibt es nicht mehr (leitet auf `/`). `Lobby erstellen` in `main` der Startseite öffnet **sofort** einen Warteraum (`/lobby`, `h1` „Warteraum“) und darin den Dialog „Spiel wählen“. Jeder Klick ist also eine echte Lobby: `inNewRoom` klickt nur einmal und schließt den Raum wieder, wenn die Boardwahl scheitert.
+- Dialog: `[role=group][aria-label=Quizformat]` und `[aria-label="Welche Boards"]` (`Alle`/`Meine`/`Favoriten`) mit `button[aria-pressed]`, Suche `input[aria-label="Boards suchen"]`, Liste `ul[aria-label=Boards][aria-busy] > li > button[aria-pressed]`. Titel = erstes `span` ohne Kindelemente. Während der Suche bleibt die **alte Liste** mit `aria-busy="true"` stehen. Ohne Treffer fehlt die Liste: „Kein Board gefunden“. Knopf `Spiel wählen` übernimmt, danach steht im Raum `Spiel ändern`.
+- `Meine` zeigt abgemeldet „Eigene Boards gibt es mit Account“. Angemeldet nicht live gesehen (kein Login im Test); angenommen wird dieselbe Liste.
+- Boardsuche ohne Lobby: `/discover-boards?q=…&format=tafelquiz`, gleiche Liste mit `a` statt `button`.
+- `Lobby schließen` → `[role=alertdialog]` → `Lobby schließen` → `/`.
+- quiz-base legt je Browserprofil eine anonyme Sitzung an und begrenzt das pro IP: Nach etwa 30 neuen Profilen in einer halben Stunde kam 429, sichtbar nur kurz als „Dafür fehlt dir die Berechtigung.“ Es entsteht dann kein Raum, und Testspieler können nicht beitreten. Beim Erkunden Profile wiederverwenden.
+
+**Warteraum:** Spieler wie bisher in `ul[aria-label=Spieler] > li`, aber der Host steht jetzt mit drin („(Du)“, kein `Aktionen für …`-Knopf), leere Plätze sind `aria-hidden`. Status „bereit“ / „noch nicht bereit“. Code: Knopf mit verstecktem Text „Lobby-Code ABC234 verbergen“, vorher „Lobby-Code anzeigen“. Spieler: `Beitreten` → `Dein Name` → `Beitreten` → `Ich bin bereit` (ohne Ausrufezeichen). Das Gate „Sound aktivieren“ ist weg.
+
+**Brett:** Spalte = `li[role=group][aria-label=<Kategorie>]`, Karte = `button[data-question-id]`. Eine gespielte Karte (`title="Frage wieder öffnen"`) enthält zusätzlich „, gespielt“ oder „, richtig beantwortet von <Name>“, ihr Text ist also keine reine Zahl mehr. Aktives Board: `aria-pressed="true"`. Plakette in der Spielerliste = erstes `span` ohne `data-decor`: `Am Zug`, bei offener Frage `Antwortet`, `Buzzer`, `Gesperrt`, `Richtig`.
+
+**Frage:** `section[aria-label=Frage]`
+
+- Text im `h2`, Punkte im `span` „100 Punkte“, `h3` „Lösung“ + `p` (ohne Lösung „Keine hinterlegt“). Multiple Choice: `ul[aria-label=Antworten]`, die Optionen sind nicht mehr markiert. Die richtige steht nur als Buchstabe (`span`) vor dem Text in „Lösung“, daneben eventuell `h3` „Notiz“.
+- Ablauf steht in `[role=status] p`: „<Name> antwortet“ (wer gewählt hat, zuerst) → „<Name> liegt falsch“ / „Buzzer ist zu“ → `Buzzer freigeben` → „Buzzer ist offen“ → „<Name> hat gebuzzert“ → „<Name> bekommt n Punkte“. `Buzzer zurücksetzen` führt zurück auf „liegt falsch“.
+- **`Richtig +100` / `Falsch −50` vergeben jetzt selbst Punkte** (Höhe über `Belohnung` und `Strafe`), eine reine Animation gibt es nicht mehr. Der Bot vergibt weiter jede Punktzahl über den Dialog `Punkte` (unverändert). `animate('Falsch')` stellt die Strafe auf `Keine` und klickt dann `Falsch`: 0 Punkte, alle sehen „liegt falsch“, der Buzzer dieser Person ist gesperrt. Für „Richtig“ gibt es keine Stufe ohne Punkte, deshalb klickt der Bot dort nichts. Folge: keine „Richtig“-Animation und auf der Karte steht „gespielt“ statt des Namens.
+- Countdown nur noch 5/10/20 s (`[aria-label="Countdown starten"]`, läuft: `Anhalten`, Anzeige `[role=timer]`). Andere Zeiten: Der längste passende startet später und endet pünktlich (`startTimer`). Sein Ablauf ändert nichts am Spiel.
+- Ton: Knopf `Ton abspielen` / `Ton anhalten`. Das YouTube-`iframe` kommt erst nach ~0,5–2 s, sein Titel ist zuerst „YouTube video player“. **Ein Klick vor dem Einbetten stürzt die Host-Ansicht ab** („Hier hakt es gerade“, `Nochmal versuchen`). `playAudio` wartet deshalb; die Fehlerseite meldet die Probe als `sound-gate`, `passSoundGate` klickt sie weg.
+
+**Spielende:** `Spiel beenden` → `[role=alertdialog]` → `Spiel beenden`. Ergebnis: `[role=dialog][aria-label=Siegerehrung]` mit `ol[aria-label=Podest]` (Plätze 1–3) und `ol[aria-label="Weitere Spieler"]`, Name in `span[title]`, Punkte = letzte Zahl.
+
+**Konto:** Abgemeldet steht im Header `Anmelden` (öffnet das Login-Formular als Dialog), angemeldet stattdessen `button[aria-label="Benutzermenü"]` bzw. „Benutzermenü, neue Nachrichten“ (mit ü; aus dem Seitenskript gelesen, nicht live gesehen). Die Menüpunkte sind dieselben, jetzt teils als Links.
+
+**Offen: Board-Editor.** `/configure-lobby?format=tafelquiz` ist jetzt eine einzige Seite („Tafelquiz bauen“: links das Board, rechts die gewählte Frage, `Speichern`) ohne „Schritt n von 4“. `src/site/editor/` (Board-Anlage) passt nicht mehr dazu und muss neu gebaut werden, ebenso ungeprüft sind „Meine Boards“ und das Speichern (nur angemeldet).
+
+## Stand vor dem Relaunch: Lobby erstellen (`/create-lobby`, Client-State ohne URL-Wechsel)
 
 1. Format-Buttons enthalten `h3` mit `Tafelquiz`, `Eagle Eye`, `Punktejagd`, `Auktion`, `Blind Ranking`.
 2. `h1` = Formatname → Buttons `Öffentliches Board verwenden` / `Neues Board erstellen`.

@@ -1,4 +1,4 @@
-// Lobby with an own board: a missing "Eigenes Board verwenden" counts as "logged out" only when the user menu says
+// Lobby with an own board: a "Meine" without own boards (scene `button: false`) counts as "logged out" only when the user menu says
 // so (A1-F3), and GameSession reports what it saw (A1-F7d). Fake browser, no network.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserDriver } from '../src/browser/driver.ts';
@@ -31,7 +31,7 @@ class FakeLobbyDriver implements BrowserDriver {
     this.calls.push(`goto ${url}`);
   }
   async currentUrl(): Promise<string> {
-    return 'https://www.quiz-base.de/create-lobby';
+    return 'https://www.quiz-base.de/lobby';
   }
   async screenshot(f: string): Promise<string> {
     return f;
@@ -51,20 +51,18 @@ class FakeLobbyDriver implements BrowserDriver {
     // Lobby wizard helpers: match the call only (the helper definitions contain every method name).
     const c = expr.startsWith(LOBBY_HELPERS) ? expr.slice(LOBBY_HELPERS.length) : expr;
     if (expr.includes('.fillLogin(') || expr.includes('.submitLogin(')) throw new Error('nur über relogin()');
-    if (c.includes(`clickButton('Eigenes Board verwenden').ok`)) {
+    if (c === '.ownReady()') {
       this.calls.push('own?');
       if (this.scene.buttonThrows) throw new Error('Execution context was destroyed');
       return r(this.scene.button);
     }
-    if (c.includes('boardTitles().includes(')) return r(true);
-    if (c.includes('clickButton("Tafelquiz", true)')) return r({ ok: true });
-    if (c.includes('heading()==="Tafelquiz"')) return r(true);
-    if (c.includes('ownListed(')) return r(true);
     if (c.includes('pickBoard(')) return r({ ok: true, title: 'Mein Board' });
-    if (c.includes(`clickButton('Board verwenden', true)`)) return r({ ok: true });
-    if (c.includes(`heading()==='Board Vorschau'`)) return r(true);
-    if (c.includes(`clickButton('Lobby erstellen')`)) return r({ ok: true });
-    if (c.includes(`heading()==='Lobby Warteraum'`)) return r(true);
+    if (c === '.listSig()') return r('A|B|C|D');
+    if (/^\.(createRoom\(\)\.ok|clickDialog\('Spiel wählen'\)\.ok|inRoom\(\)|dialogReady\(\)|hasBoard\(|boardSelected\(|boardTitles\(\)\.length>3|chosen\(\))/.test(c)) return r(true);
+    if (/^\.(press|search|clickMain|clickDialog)\(/.test(c)) {
+      this.calls.push(c.slice(1));
+      return r({ ok: true });
+    }
     throw new Error(`unerwartet: ${expr.slice(-80)}`);
   }
 }
@@ -94,6 +92,7 @@ describe('createLobbyWithOwnBoard: session gone → logs in by itself (account.a
     const res = await settle(createLobbyWithOwnBoard(d, 'https://x', 'Mein Board', { relogin }));
     expect(res).toBeUndefined();
     expect(tried).toBe(1);
+    expect(d.calls.filter((c) => c === "clickMain('Lobby schließen')")).toHaveLength(1); // the first room is closed
   });
 
   it('relogin() false or not tried → NotLoggedInError as before', async () => {
@@ -113,7 +112,7 @@ describe('createLobbyWithOwnBoard: session gone → logs in by itself (account.a
   });
 });
 
-describe('createLobbyWithOwnBoard: missing button', () => {
+describe('createLobbyWithOwnBoard: missing own boards', () => {
   it('menu says logged out (twice) → NotLoggedInError', async () => {
     const err = await settle(createLobbyWithOwnBoard(new FakeLobbyDriver({ button: false, menu: false }), 'https://x', 'Mein Board'));
     expect(err).toBeInstanceOf(NotLoggedInError);

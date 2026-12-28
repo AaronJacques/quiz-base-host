@@ -77,33 +77,82 @@ export class TafelquizPage implements TafelquizPort {
 
   revealCode = () => this.act('revealCode');
   startGame = () => this.act('startGame');
-  passSoundGate = () => this.act('passSoundGate');
+  async passSoundGate(): Promise<ActionResult> {
+    const r = await this.act('passSoundGate');
+    await sleep(1000); // the page loads again
+    return r;
+  }
   selectBoard = (n: number) => this.act('selectBoard', n);
-  openCell = (col: number, row: number) => this.act('openCell', col, row);
+  /** Resolves once a question with sound knows its title (hint for the judge, identity in the solution cache). */
+  async openCell(col: number, row: number): Promise<ActionResult> {
+    const r = await this.act('openCell', col, row);
+    for (const end = Date.now() + 2000; r.ok && Date.now() < end && !(await this.state()).question; ) await sleep(100);
+    if (r.ok) await this.audioStage();
+    return r;
+  }
   selectPlayer = (name: string) => this.act('selectPlayer', name);
-  animate = (kind: 'Richtig' | 'Falsch') => this.act('animate', kind);
+  /** After award(): shows "Falsch" to everybody (without further points). "Richtig" shows nothing extra since 12/2026. */
+  async animate(kind: 'Richtig' | 'Falsch'): Promise<ActionResult> {
+    if (kind === 'Falsch' && (await this.call<{ needed: boolean }>('setNoPenalty')).needed) await sleep(200);
+    return this.act('animate', kind);
+  }
   releaseBuzzer = () => this.act('releaseBuzzer');
   resetBuzzer = () => this.act('resetBuzzer');
+  private countdown: NodeJS.Timeout | undefined;
+  /**
+   * Countdown for everybody. Since 12/2026 quiz-base offers only fixed lengths (5/10/20 s): the longest that fits
+   * starts late, so that it still ends after `sec` ("45 s" = the last 20 s are shown).
+   */
   async startTimer(sec: number): Promise<ActionResult> {
     // A running timer must be stopped first; React needs a tick to swap Stopp → Start.
-    await this.act('stopTimer');
+    await this.stopTimer();
     await sleep(250);
-    return this.act('startTimer', sec);
+    const presets = await this.call<number[] | null>('timerPresets');
+    if (!presets || presets.includes(sec)) return this.act('startTimer', sec);
+    const fit = Math.max(0, ...presets.filter((p) => p < sec));
+    if (fit) {
+      this.countdown = setTimeout(() => void this.act('startTimer', fit).catch(() => {}), (sec - fit) * 1000);
+      this.countdown.unref();
+    }
+    return { ok: true };
   }
-  stopTimer = () => this.act('stopTimer');
-  playAudio = () => this.act('playAudio');
+  stopTimer = () => {
+    clearTimeout(this.countdown);
+    return this.act('stopTimer');
+  };
+  /** Waits (≤ 5 s) for the question's sound player; returns where it got. */
+  private async audioStage(): Promise<string> {
+    let stage = 'none';
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(150)) {
+      stage = (await this.call<string | null>('audioStage')) ?? 'none';
+      if (stage === 'none' || stage === 'ready') break;
+    }
+    return stage;
+  }
+
+  /** Never before the player is embedded: quiz-base's host view crashes on that (live 28.12.2026). */
+  async playAudio(): Promise<ActionResult> {
+    if ((await this.audioStage()) === 'loading') {
+      log.warn('Ton der Frage lädt nicht – nicht gestartet');
+      return { ok: false, error: 'audio player not loaded' };
+    }
+    return this.act('playAudio');
+  }
   stopAudio = () => this.act('stopAudio');
-  closeQuestion = () => this.act('closeQuestion');
+  closeQuestion = () => {
+    clearTimeout(this.countdown);
+    return this.act('closeQuestion');
+  };
 
   /**
-   * Give or take points. Uses the quick buttons of the open question when the
-   * amount matches (full/half value); otherwise falls back to the manual
-   * points dialog, which accepts any amount at any time.
+   * Give or take points. Uses the old quick buttons of the open question when they are there and the amount
+   * matches; otherwise the manual points dialog, which accepts any amount at any time. The relaunch's
+   * "Richtig +100" is not used here: it also ends the question, but a correction by the game leader must not.
    */
   async award(name: string, delta: number): Promise<ActionResult> {
     if (delta === 0) return { ok: true };
     const s = await this.state();
-    if (s.question) {
+    if (s.question && (await this.call<boolean>('hasQuickAward'))) {
       if (s.question.pointTarget !== name) await this.selectPlayer(name);
       const quick = await this.call<ActionResult>('quickAward', name, delta);
       if (quick.ok) return quick;
@@ -129,14 +178,15 @@ export class TafelquizPage implements TafelquizPort {
   }
 
   /**
-   * "Spiel beenden" → "Ja, beenden", then waits for the results screen. quiz-base sends the end to the players
+   * "Spiel beenden" → confirm ("Spiel beenden", old: "Ja, beenden"), then waits for the results screen. quiz-base sends the end to the players
    * a moment after the click (live: ~0.5 s); closing the browser right after the click left them on the open question.
    */
   async endGame(): Promise<ActionResult> {
+    clearTimeout(this.countdown);
     const r = await this.act('endGame');
     if (!r.ok) return r;
     await sleep(500);
-    const c = await this.act('confirmDialog', 'Ja, beenden');
+    const c = await this.act('confirmEnd');
     if (!c.ok) return c;
     if (await this.settle((s) => s.phase === 'results')) return c;
     log.warn('Spiel beenden: quiz-base zeigt keine Ergebnisse');

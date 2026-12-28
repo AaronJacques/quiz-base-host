@@ -1,90 +1,117 @@
-<!-- Minimal stand-in for quiz-base's /create-lobby wizard (state 12/2026), for test/lobby-wizard.test.ts.
-     Board cards: the title is h3 > button[aria-pressed]; only that button selects the card (a click on the h3 or the
-     card does nothing). window.OLD_CARDS = true renders the earlier cards (click handler on a cursor:pointer div).
-     Search: 300 ms debounce, then "Boards werden geladen..." with an empty list for 1.5 s, then the results. -->
+<!-- Minimal stand-in for quiz-base since the relaunch of 26.12.2026, for test/lobby-wizard.test.ts.
+     window.PATH = '/' (home: "Lobby erstellen" opens the waiting room and its dialog "Spiel wählen") or
+     '/discover-boards?q=…' (public list). window.LOGGED_IN = false: "Meine" says "Eigene Boards gibt es mit Account".
+     window.NO_AUTO_DIALOG = true: the dialog opens only with "Spiel wählen" in the room.
+     Search: 300 ms debounce, then the OLD list stays with aria-busy=true for 1.5 s, then the results.
+     window.rooms / window.roomsClosed count opened and closed rooms. -->
 <html>
   <body>
+    <header><button type="button">Anmelden</button></header>
     <main id="app"></main>
+    <div id="modal"></div>
     <script>
       const PUBLIC = ['Allgemeinwissen Quiz v1', 'Kreuz und Quer', 'Ultimative Quiz', 'Schulwissen', 'Star Wars Quiz', 'Video Game Quiz'];
       const OWN = ['Popkultur & Rauchzeichen', 'Star Wars für Kenner'];
-      const st = { step: 'formats', format: null, own: false, list: [], selected: null, loading: false, lobby: false };
+      const FORMATS = [['Tafelquiz', 'Feld wählen, buzzern'], ['Eagle Eye', 'Bild früh erkennen']];
+      const st = { step: 'home', dialog: false, confirm: false, format: 'Eagle Eye', scope: 'Alle', q: '', list: [], selected: null, busy: false, board: null };
+      window.rooms = 0;
+      window.roomsClosed = 0;
       const app = document.getElementById('app');
+      const modal = document.getElementById('modal');
       const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      const meta = '<span><span><i></i><span><span>Bewertung </span><span>4,3</span></span></span><span>1.891× gespielt</span></span>';
 
-      function card(title, i) {
-        const sel = st.selected === title;
-        if (window.OLD_CARDS) {
-          return '<div style="cursor:pointer" data-card="' + i + '"><div><h3>' + esc(title) + '</h3></div><p>Beschreibung</p></div>';
-        }
-        return '<div class="card"><div><h3><button type="button" aria-pressed="' + sel + '" data-pick="' + i + '">' + esc(title) +
-          '</button></h3></div><button type="button">Mehr anzeigen</button></div>';
+      function source() {
+        const all = st.format !== 'Tafelquiz' ? [] : st.scope === 'Meine' ? OWN : PUBLIC;
+        return all.filter((t) => t.toLowerCase().includes(st.q));
       }
-
+      function load(ms) {
+        st.busy = true;
+        render();
+        setTimeout(() => {
+          Object.assign(st, { busy: false, list: source() });
+          st.selected = st.list[0] ?? null; // quiz-base selects the first board by itself
+          render();
+        }, ms);
+      }
+      function toggles(label, items, on) {
+        return '<div role="group" aria-label="' + label + '">' + items.map(([n, sub]) =>
+          '<button type="button" data-' + (label === 'Quizformat' ? 'format' : 'scope') + '="' + n + '" aria-pressed="' + (n === on) + '">' +
+          (sub ? '<span><i></i></span><span><span>' + n + '</span><span> ' + sub + '</span></span>' : n) + '</button>').join('') + '</div>';
+      }
       function listHtml() {
-        if (st.loading) return '<p>Boards werden geladen...</p>';
-        if (!st.list.length) return st.own ? '<p>Keine eigenen Boards gefunden</p>' : '<p>Keine Boards gefunden</p>';
-        return '<p>' + st.list.length + ' Boards gefunden</p><div>' + st.list.map(card).join('') + '</div>';
+        if (st.scope === 'Meine' && window.LOGGED_IN === false) return '<p>Eigene Boards gibt es mit Account</p>';
+        if (!st.list.length && !st.busy) return '<p>Kein Board gefunden</p>';
+        return '<ul aria-label="Boards" aria-busy="' + st.busy + '">' + st.list.map((t, i) =>
+          '<li><button type="button" data-pick="' + i + '" aria-pressed="' + (t === st.selected) + '"><span><span>' + esc(t) + '</span>' + meta + '</span></button></li>').join('') + '</ul>';
       }
-
       function render() {
-        if (st.step === 'formats') {
-          app.innerHTML = '<h1>Quiz-Format wählen</h1>' +
-            ['Tafelquiz', 'Eagle Eye'].map((f) => '<button data-format="' + f + '"><span>BETA</span><h3>' + f + '</h3><p>Text</p></button>').join('');
-        } else if (st.step === 'format') {
-          app.innerHTML = '<h1>' + st.format + '</h1><button data-go="own">Eigenes Board verwenden</button>' +
-            '<button data-go="public">Öffentliches Board verwenden</button><button>Neues Board erstellen</button>';
-        } else if (st.step === 'list') {
-          if (!document.getElementById('list')) {
-            app.innerHTML = '<h1>' + (st.own ? 'Eigenes Board auswählen' : 'Öffentliches Board auswählen') + '</h1>' +
-              '<input placeholder="Nach Boards suchen..." type="text"><div id="list"></div><div id="foot"></div>';
-            app.querySelector('input').addEventListener('input', onSearch);
-          }
-          document.getElementById('list').innerHTML = listHtml();
-          document.getElementById('foot').innerHTML = '<button>← Zurück</button>' + (st.selected ? '<button data-go="preview">Board verwenden →</button>' : '');
-        } else if (st.step === 'preview') {
-          app.innerHTML = '<h1>Board Vorschau</h1><h2>' + esc(st.selected) + '</h2><button data-go="lobby">Lobby erstellen</button>';
+        if (st.step === 'home') {
+          app.innerHTML = '<h1>Multiplayer Quiz online spielen</h1><button data-go="room">Lobby erstellen</button>';
+        } else if (st.step === 'discover') {
+          app.innerHTML = '<h1>Boards entdecken</h1>' + (st.list.length || st.busy
+            ? '<ul aria-label="Boards" aria-busy="' + st.busy + '">' + st.list.map((t) => '<li><a href="#"><span><i></i></span><span><span>' + esc(t) + '</span>' + meta + '</span></a></li>').join('') + '</ul>'
+            : '<p>Dazu gibt es noch kein Board</p>');
         } else {
-          app.innerHTML = '<h1>Lobby Warteraum</h1><p>' + esc(st.selected) + '</p>';
+          app.innerHTML = '<h1>Warteraum</h1><button data-go="ask-close"><span>Lobby schließen</span></button>' +
+            (st.board ? '<h2>' + esc(st.board) + '</h2><button data-go="dialog">Spiel ändern</button><button disabled>Warte auf Spieler</button>'
+              : '<h2>Noch kein Spiel gewählt</h2><button data-go="dialog">Spiel wählen</button>');
+        }
+        if (st.confirm) {
+          modal.innerHTML = '<div role="alertdialog"><h2>Lobby schließen?</h2><button data-go="no">Abbrechen</button><button data-go="close">Lobby schließen</button></div>';
+        } else if (!st.dialog) modal.innerHTML = '';
+        else {
+          if (!document.getElementById('list')) {
+            modal.innerHTML = '<div role="dialog"><h2>Spiel wählen</h2><button aria-label="Schließen" data-go="x"></button><div id="top"></div>' +
+              '<input aria-label="Boards suchen" type="search" placeholder="Boards suchen"><div id="list"></div><div id="foot"></div></div>';
+            modal.querySelector('input').addEventListener('input', onSearch);
+          }
+          document.getElementById('top').innerHTML = toggles('Quizformat', FORMATS, st.format) + toggles('Welche Boards', [['Alle'], ['Meine'], ['Favoriten']], st.scope);
+          document.getElementById('list').innerHTML = listHtml();
+          document.getElementById('foot').innerHTML = '<button data-go="use"' + (st.selected && !st.busy ? '' : ' disabled') + '>Spiel wählen</button>';
         }
       }
-
       let timer = null;
       function onSearch(e) {
         const q = e.target.value.toLowerCase();
         clearTimeout(timer);
         timer = setTimeout(() => {
-          st.loading = true;
-          st.selected = null;
-          render();
-          setTimeout(() => {
-            st.loading = false;
-            st.list = (st.own ? OWN : PUBLIC).filter((t) => t.toLowerCase().includes(q));
-            render();
-          }, 1500); // slow server (1 vCPU VPS): longer than two 400 ms polls
+          st.q = q;
+          load(1500); // slow server (1 vCPU VPS): longer than two 400 ms polls
         }, 300);
       }
-
-      app.addEventListener('click', (e) => {
-        const f = e.target.closest('[data-format]');
-        if (f) Object.assign(st, { step: 'format', format: f.dataset.format });
-        const go = e.target.closest('[data-go]');
-        if (go) {
-          const to = go.dataset.go;
-          if (to === 'own' || to === 'public') {
-            Object.assign(st, { step: 'list', own: to === 'own', list: [], loading: true });
-            setTimeout(() => {
-              st.loading = false;
-              st.list = st.own ? OWN : PUBLIC;
-              render();
-            }, 200);
-          } else if (to === 'preview') st.step = 'preview';
-          else if (to === 'lobby') st.step = 'lobby';
-        }
-        const pick = e.target.closest(window.OLD_CARDS ? '[data-card]' : '[data-pick]');
-        if (pick) st.selected = st.list[Number(pick.dataset.pick ?? pick.dataset.card)];
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || b.disabled) return;
+        const go = b.dataset.go;
+        if (go === 'room') {
+          window.rooms++;
+          setTimeout(() => {
+            Object.assign(st, { step: 'room', dialog: !window.NO_AUTO_DIALOG });
+            load(200);
+          }, 500);
+        } else if (go === 'dialog') st.dialog = true;
+        else if (go === 'x') st.dialog = false;
+        else if (go === 'use') Object.assign(st, { board: st.selected, dialog: false });
+        else if (go === 'ask-close') st.confirm = true;
+        else if (go === 'no') st.confirm = false;
+        else if (go === 'close') {
+          window.roomsClosed++;
+          Object.assign(st, { step: 'home', confirm: false, dialog: false });
+        } else if (b.dataset.format) {
+          st.format = b.dataset.format;
+          return load(200);
+        } else if (b.dataset.scope) {
+          st.scope = b.dataset.scope;
+          return load(200);
+        } else if (b.dataset.pick) st.selected = st.list[Number(b.dataset.pick)];
         render();
       });
+      const url = new URL(window.PATH || '/', 'https://x');
+      if (url.pathname === '/discover-boards') {
+        Object.assign(st, { step: 'discover', format: url.searchParams.get('format') === 'tafelquiz' ? 'Tafelquiz' : '', q: (url.searchParams.get('q') || '').toLowerCase(), list: PUBLIC });
+        load(900);
+      }
       render();
     </script>
   </body>

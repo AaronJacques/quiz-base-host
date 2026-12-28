@@ -69,22 +69,34 @@
   },
 
   // ───────────────────────── account ─────────────────────────
-  /** Opens/closes the user menu in the header (it holds the login form when logged out). */
+  /**
+   * Since the relaunch of 26.12.2026 the header shows EITHER "Anmelden" (logged out, opens a dialog with the login form)
+   * OR the avatar button "Benutzermenü" / "Benutzermenü, neue Nachrichten" (logged in, opens the menu).
+   * Old: always one button "Benutzermenu" (with u) whose menu held the login form when logged out.
+   */
+  menuButton() {
+    return this.one('button[aria-label^="Benutzermen"]');
+  },
+  /** Opens/closes the user menu, or the login dialog when logged out ("the menu" for everything below). */
   toggleMenu() {
-    const b = this.one('button[aria-label="Benutzermenu"]');
+    const pass = this.one('input[type=password]');
+    const dlg = pass && pass.closest('[role=dialog]');
+    const b = dlg ? this.btn('Schließen', dlg) : this.menuButton() || this.btn('Anmelden', document.querySelector('header') || undefined);
     if (!b) return { ok: false, error: 'Benutzermenü fehlt' };
     b.click();
     return { ok: true };
   },
   /**
-   * Login state from the OPEN user menu: logged out = a password field / "Anmelden" button,
-   * logged in = one of the fixed account labels. Returns only those labels, never names or e-mails.
+   * Login state from the OPEN user menu or login dialog: logged out = a password field, logged in = one of the
+   * fixed account labels. Returns only those labels, never names or e-mails. A login dialog still open while the
+   * header already shows the avatar button (session renewed meanwhile) counts as logged in.
    */
   account() {
     const known = ['Abmelden', 'Ausloggen', 'Meine Boards', 'Profil', 'Mein Profil', 'Einstellungen'];
     const labels = this.all('a, button, [role=menuitem]').map((e) => this.norm(e.textContent));
     const found = known.filter((k) => labels.indexOf(k) >= 0);
-    const loginForm = !!this.one('input[type=password]') || labels.indexOf('Anmelden') >= 0;
+    const loginForm = !!this.one('input[type=password]');
+    if (loginForm && this.one('button[aria-label^="Benutzermenü"]')) return { menuOpen: true, loggedIn: true, labels: found };
     const menuOpen = loginForm || found.length > 0;
     return { menuOpen: menuOpen, loggedIn: menuOpen ? !loginForm && found.length > 0 : null, labels: found };
   },
