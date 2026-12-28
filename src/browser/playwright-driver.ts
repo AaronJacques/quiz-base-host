@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { chromium, type BrowserContext, type Page, type Browser, type Request } from 'playwright';
 import { sleep } from '../core/logger.ts';
@@ -40,6 +41,16 @@ export function launchArgs(opts: Pick<PlaywrightDriverOptions, 'remoteDebuggingP
   const args = [...LAUNCH_ARGS];
   if (opts.remoteDebuggingPort) args.push(`--remote-debugging-port=${opts.remoteDebuggingPort}`, '--remote-debugging-address=127.0.0.1');
   return args;
+}
+
+/**
+ * Without a window Playwright starts the small "headless shell". On macOS it cannot read the cookies of the full
+ * Chromium any more (and the other way round, since Chromium 159, 12/2026): a login in the visible browser was gone
+ * at the next headless check. So on macOS the full Chromium also runs headless. Linux is not affected (measured) and
+ * keeps the shell, which needs less memory on the server.
+ */
+export function launchChannel(headless: boolean, platform: NodeJS.Platform = process.platform): 'chromium' | undefined {
+  return headless && platform === 'darwin' ? 'chromium' : undefined;
 }
 
 /** Every PlaywrightDriver that is opening or open (for the last safety net on shutdown). */
@@ -111,8 +122,11 @@ export class PlaywrightDriver implements BrowserDriver {
     });
     try {
       if (this.cancelOpen) throw new Error('Browser wurde beim Öffnen geschlossen');
+      // Fails at once if this cannot be a directory – the full Chromium would hang until the launch times out.
+      mkdirSync(this.opts.profileDir, { recursive: true });
       this.context = await chromium.launchPersistentContext(path.resolve(this.opts.profileDir), {
         headless: this.opts.headless,
+        channel: launchChannel(this.opts.headless),
         viewport: this.opts.headless ? { width: 1440, height: 1000 } : null,
         args: launchArgs(this.opts),
         // Our own shutdown ends the game on quiz-base and closes the browser. Playwright's handlers would
