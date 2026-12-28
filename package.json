@@ -43,18 +43,18 @@
     "smoke": "tsx tools/smoke/game.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
+    "@anthropic-ai/sdk": "^1.15.0",
     "@discordjs/voice": "^0.19.2",
     "discord.js": "^14.28.1",
     "opusscript": "^0.1.1",
-    "playwright": "1.58.2",
+    "playwright": "1.65.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
     "tsx": "^4.23.15",
-    "typescript": "5.9",
-    "vitest": "^5.1.0"
+    "typescript": "7.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "prism-media": {

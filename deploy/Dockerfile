@@ -17,7 +17,7 @@ RUN git clone --depth 1 --branch "${WHISPER_VERSION}" https://github.com/ggml-or
 
 # ── runtime ───────────────────────────────────────────────────────────────────
 # Playwright image = Ubuntu 24.04 + Node + Chromium with all system libraries; must match package.json.
-FROM mcr.microsoft.com/playwright:v1.58.2-noble
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
 ARG PIPER_VERSION=1.3.0
 # Parakeet STT (voice.localStt "parakeet"), must equal SHERPA_ONNX_VERSION in src/voice/stt-sherpa.ts (a test checks it).
 # ~40 MB in the image; the model (~490 MB, .tar.bz2 – hence bzip2) is only downloaded by voice-setup when the config asks for it.
