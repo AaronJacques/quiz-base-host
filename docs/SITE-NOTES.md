@@ -17,7 +17,7 @@ quiz-base hat jede Ansicht neu gebaut („Das neue Quiz-Base“, `/neuigkeiten`)
 
 - `/create-lobby` gibt es nicht mehr (leitet auf `/`). `Lobby erstellen` in `main` der Startseite öffnet **sofort** einen Warteraum (`/lobby`, `h1` „Warteraum“) und darin den Dialog „Spiel wählen“. Jeder Klick ist also eine echte Lobby: `inNewRoom` klickt nur einmal und schließt den Raum wieder, wenn die Boardwahl scheitert.
 - Dialog: `[role=group][aria-label=Quizformat]` und `[aria-label="Welche Boards"]` (`Alle`/`Meine`/`Favoriten`) mit `button[aria-pressed]`, Suche `input[aria-label="Boards suchen"]`, Liste `ul[aria-label=Boards][aria-busy] > li > button[aria-pressed]`. Titel = erstes `span` ohne Kindelemente. Während der Suche bleibt die **alte Liste** mit `aria-busy="true"` stehen. Ohne Treffer fehlt die Liste: „Kein Board gefunden“. Knopf `Spiel wählen` übernimmt, danach steht im Raum `Spiel ändern`.
-- `Meine` zeigt abgemeldet „Eigene Boards gibt es mit Account“. Angemeldet nicht live gesehen (kein Login im Test); angenommen wird dieselbe Liste.
+- `Meine` zeigt abgemeldet „Eigene Boards gibt es mit Account“, angemeldet dieselbe Liste mit den eigenen Boards.
 - Boardsuche ohne Lobby: `/discover-boards?q=…&format=tafelquiz`, gleiche Liste mit `a` statt `button`.
 - `Lobby schließen` → `[role=alertdialog]` → `Lobby schließen` → `/`.
 - quiz-base legt je Browserprofil eine anonyme Sitzung an und begrenzt das pro IP: Nach etwa 30 neuen Profilen in einer halben Stunde kam 429, sichtbar nur kurz als „Dafür fehlt dir die Berechtigung.“ Es entsteht dann kein Raum, und Testspieler können nicht beitreten. Beim Erkunden Profile wiederverwenden.
@@ -36,9 +36,20 @@ quiz-base hat jede Ansicht neu gebaut („Das neue Quiz-Base“, `/neuigkeiten`)
 
 **Spielende:** `Spiel beenden` → `[role=alertdialog]` → `Spiel beenden`. Ergebnis: `[role=dialog][aria-label=Siegerehrung]` mit `ol[aria-label=Podest]` (Plätze 1–3) und `ol[aria-label="Weitere Spieler"]`, Name in `span[title]`, Punkte = letzte Zahl.
 
-**Konto:** Abgemeldet steht im Header `Anmelden` (öffnet das Login-Formular als Dialog), angemeldet stattdessen `button[aria-label="Benutzermenü"]` bzw. „Benutzermenü, neue Nachrichten“ (mit ü; aus dem Seitenskript gelesen, nicht live gesehen). Die Menüpunkte sind dieselben, jetzt teils als Links.
+**Konto:** Abgemeldet steht im Header `Anmelden` (öffnet das Login-Formular als Dialog), angemeldet stattdessen `button[aria-label="Benutzermenü"]` bzw. „Benutzermenü, neue Nachrichten“ (mit ü). Die Menüpunkte sind dieselben, jetzt teils als Links.
 
-**Offen: Board-Editor.** `/configure-lobby?format=tafelquiz` ist jetzt eine einzige Seite („Tafelquiz bauen“: links das Board, rechts die gewählte Frage, `Speichern`) ohne „Schritt n von 4“. `src/site/editor/` (Board-Anlage) passt nicht mehr dazu und muss neu gebaut werden, ebenso ungeprüft sind „Meine Boards“ und das Speichern (nur angemeldet).
+**Board-Editor** (`/configure-lobby?format=tafelquiz`, „Tafelquiz bauen“, live geprüft 28.12.2026; `src/site/editor/`)
+
+- Eine einzige Seite ohne Schritte. Sie startet immer leer mit einer Runde und 4 × 4 Fragen; ungespeicherte Eingaben sind nach dem Neuladen weg (der Browser fragt mit `beforeunload` nach).
+- Links `section[aria-label=Board]`: Knopf `Größe`, bei zwei Runden `[role=group][aria-label=Runde]`, dann die Kacheln `button[data-tile]`: je Kategorie eine ohne `aria-label`, dahinter ihre Fragen mit `aria-label="<Kategorie>, <Punkte>: <Frage>"` (leer: „Frage fehlt“). Die gewählte hat `aria-pressed="true"`. Die IDs in `data-tile` beginnen nur im neuen Board mit `kategorie-`/`frage-`, im gespeicherten sind es UUIDs.
+- Rechts eine zweite `section` zur gewählten Kachel. Ihr `aria-label` ist der Kategoriename, kann also auch „Board“ heißen. Im schmalen Fenster ist immer nur eine der beiden sichtbar, im DOM stehen beide.
+  - **Größe:** `[aria-label=Runden]` (`Eine`/`Zwei`), Zähler `Weniger/Mehr Kategorien` (1–12) und `Weniger/Mehr Fragen` (1–10, für alle Kategorien der Runde). Jede Runde hat eine eigene Größe. Bei zwei Runden Feld „Name von Runde n“.
+  - **Kategorie:** Feld „Name“.
+  - **Frage:** Felder „Frage“ und „Lösung“ (nur für den Host), `[aria-label="Art der Antwort"]` (`Freie Antwort` als Vorgabe / `Vier Antworten`). Bei vier Antworten `[aria-label=Antworten]` mit `input` „Antwort A“ bis „D“, `button` „Antwort A ist richtig“ (`aria-pressed`) und statt „Lösung“ das Feld „Notiz“. Zähler `Weniger/Mehr Punkte` in 50er-Schritten, 50–10000.
+- **Speichern:** Angemeldet stehen im Kopf `input[placeholder="Name des Boards"]` und `"Beschreibung (optional)"`, einen Dialog gibt es nicht mehr. `Speichern` legt einen privaten Entwurf an, meldet „Board wurde erfolgreich gespeichert“ und hängt `&board=<uuid>` an die Adresse. Noch einmal speichern ändert dasselbe Board. Abgemeldet öffnet `Speichern` das Login-Formular. Editor-Link: `/profil/boards/edit/<uuid>` (**zeigt die Lösungen**).
+- **Rundennamen gehen verloren:** quiz-base zeigt sie nach dem Speichern noch an, nach dem Neuladen heißt es wieder „Runde 1/2“, auch von Hand. qbhost trägt sie trotzdem ein. Bei einer Runde gibt es keinen Platz für die Oberkategorie mehr.
+
+**Meine Boards** (`/profil/boards`): `ul[aria-label=Boards][aria-busy] > li` mit Link auf den Editor (Name, Status, „n Fragen“), `Lobby erstellen` und `Mehr Optionen` (Bearbeiten, Lobby erstellen, Umbenennen, Veröffentlichen, Duplizieren, Löschen). Leer: „Noch keine Boards“ ohne Liste. `Löschen` fragt im `[role=alertdialog]` nach und meldet „„…“ wurde gelöscht“. `Veröffentlichen` reicht das Board bei quiz-base zur Prüfung ein (Status `In Prüfung`, danach `Veröffentlicht` und in der öffentlichen Suche). qbhost macht das nie selbst. Lobby mit eigenem Board (`Meine` im Dialog) live geprüft.
 
 ## Stand vor dem Relaunch: Lobby erstellen (`/create-lobby`, Client-State ohne URL-Wechsel)
 
@@ -120,40 +131,6 @@ quiz-base hat jede Ansicht neu gebaut („Das neue Quiz-Base“, `/neuigkeiten`)
   - Erwartete `error_code`s (Supabase-Standard, nicht live gesehen): `refresh_token_already_used` (Wiederverwendung nach Rotation), `session_expired` (Leerlauf- oder Zeitlimit), `session_not_found` / `refresh_token_not_found` (Sitzung gelöscht oder abgemeldet). Der Code setzt nichts davon voraus, er loggt nur.
 - Ein frisches, leeres Profil auf der Startseite (live 22.11.2026): Das Benutzermenü zeigt das Login-Formular (zweimal im Abstand von 2,5 s gelesen → „abgemeldet“); dabei schickt die Startseite keine Anfrage an `auth/v1`.
 - Die Probe klickt nur den Menü-Button (`toggleMenu`), nie „Abmelden“.
-
-## Board-Editor Tafelquiz (`/configure-lobby?format=tafelquiz`, Stand 12.11.2026)
-
-Weg: `/create-lobby` → `Tafelquiz` → `Neues Board erstellen`. Auch ohne Login erreichbar; ohne Login gibt es am Ende nur `Lobby erstellen` (Board wird nicht gespeichert). Text „Schritt n von 4“.
-
-1. **Template:** `h3`-Karten (selbst klickbar) `Klassisches Spiel` (4 Kategorien), `Schnelles Spiel` (3), `Benutzerdefiniert` (0). qbhost nimmt `Benutzerdefiniert`.
-2. **Board-Anzahl:** Buttons `1 Board` / `2 Boards`, dann `Weiter →` (`← Zurück`).
-3. **Kategorien bearbeiten:**
-   - `input[placeholder="Oberkategorie eingeben..."]` („wird in der Lobby angezeigt“), bei 2 Boards zwei Felder (Oberkategorie 1/2).
-   - Pro Kategorie: `input[placeholder="Kategorienamen eingeben..."]`, Text „Fragen: n“ mit `aria-label="Frage entfernen"` / `"Frage hinzufügen"`, `aria-label="Kategorie löschen"`; bei 2 Boards ein Button `Board 1`, Klick schaltet auf `Board 2`.
-   - `+ Kategorie hinzufügen`: neue Kategorie mit 1 Frage. **1–10 Fragen** pro Kategorie (Plus ist bei 10 gesperrt); 16 Kategorien gingen ohne Grenze.
-   - `Weiter →` ohne Namen → Dialog „Kategorienamen fehlen“ (`data-testid=dialog-backdrop` fängt Klicks ab).
-4. **Fragen** (`h2` „Fragen für: <Kategorie>“), Tabs `aria-label="Kategorie <n>"` (oben und unten):
-   - Zeile: `input[placeholder="Frage eingeben..."]`, `span` „<n> Punkte“, `aria-label="Ausklappen"`/`"Einklappen"`, `Frage löschen`, Drag-Handle `aria-label="Frage verschieben"`. Punkte nach Zeile: 100, 200, … (Fragenanzahl aus Schritt 3); `+ Frage hinzufügen` startet bei 100.
-   - Ausgeklappt: `Bild-URL (optional)` (`placeholder="https://beispiel.de/bild.jpg"`), `Audio-URL (optional)` (YouTube), Stepper `Punkte verringern`/`Punkte erhöhen` in **50er-Schritten** (min. 50), Checkbox **„Antwortmöglichkeiten anzeigen“** – im leeren Editor **an**:
-     - an = Multiple Choice: `input[placeholder="Antwort 1"]` … `"Antwort 4"` + Radio `name="correct-q-<kat>-<zeile>"` für die richtige.
-     - aus = `textarea[placeholder="Hier können Sie die richtige Antwort notieren..."]` („Notiz für die richtige Antwort (nur für Host sichtbar)“).
-     - MC und Notiz schließen sich aus: MC-Fragen haben keine Host-Notiz.
-   - Keine `maxLength` an den Feldern. Werte per React-Setter + `input`-Event setzen (wie überall).
-
-### Speichern und „Meine Boards“ (mit Login, live 13.11.2026)
-
-- Schritt 4 hat angemeldet zwei Buttons: `Lobby erstellen` und `Board speichern` (`title="Board für später speichern"`). qbhost klickt nie `Lobby erstellen` im Editor.
-- `Board speichern` öffnet ein Modal „Board speichern“ (schließt nicht per Klick daneben): `input#save-board-name` (Pflicht, `placeholder="z.B. Allgemeinwissen Quiz"`), `textarea#save-board-description` (optional), Buttons `Abbrechen` / `Speichern` (gesperrt ohne Namen). **Keine Sichtbarkeit:** gespeicherte Boards sind immer `Entwurf` (privat).
-- Erfolg: Toast „Board wurde erfolgreich gespeichert“, das Modal schließt, die Seite bleibt im Editor **ohne Board-ID in der URL** – ein zweiter Klick auf „Board speichern“ legt ein zweites Board an. Fehler: Toast „Fehler beim Speichern des Boards“, das Modal bleibt offen.
-- **Meine Boards** (`/profil/boards`, Menü → `Meine Boards`): leer „Noch keine Quiz Boards erstellt“, sonst „n Board(s) gefunden“. Pro Board eine Karte: `h3` Name, Status-Badge `Entwurf` / `In Prüfung` / `Veröffentlicht` (dazu `Fork` bei Kopien), Beschreibung, „2 Kategorien · 1 Board · 4 Fragen“, Datum, Button `aria-label="Mehr Optionen"` (`aria-haspopup=menu`).
-- Das Menü (`[role=menu]`, Einträge `[role=menuitem]`) eines Entwurfs: `Bearbeiten` (→ `/profil/boards/edit/<uuid>?format=tafelquiz`, der Editor-Link – **zeigt die Lösungen**), `Lobby erstellen` (→ `/configure-lobby?boardId=<uuid>&mode=lobby&format=tafelquiz`), `Umbenennen`, `Veröffentlichen`, `Duplizieren`, `Löschen`.
-- `Veröffentlichen` reicht das Board bei quiz-base zur Prüfung ein (Status `In Prüfung`, danach `Veröffentlicht` und in der öffentlichen Suche). qbhost macht das nie selbst.
-- `Löschen` fragt nach: `[role=alertdialog]` „Board löschen?“ („… kann nicht rückgängig gemacht werden“) mit `Abbrechen` / `Löschen`. Danach geht ein `DELETE` an die Seite, und **solange er läuft, zeigt die Liste keine Karten** (Ladezustand). Wer dann schon „Karte weg“ annimmt und den Browser schließt, bricht das Löschen ab – `deleteOwnBoard()` wartet deshalb auf die fertige Liste und prüft nach einem Neuladen.
-
-### Lobby mit eigenem Board
-
-- `/create-lobby` → `Tafelquiz` → angemeldet zusätzlich **`Eigenes Board verwenden`** (vor „Öffentliches Board verwenden“). Danach `h1` „Eigenes Board auswählen“, Suchfeld `Nach Boards suchen...` (filtert die eigenen Boards), dieselben Karten (`h3`) wie bei öffentlichen Boards, leer: „Keine eigenen Boards gefunden“.
-- Karte anklicken (Titel-Button in der `h3`, siehe oben) → `Board verwenden →` → `Board Vorschau` → `Lobby erstellen` → `Lobby Warteraum`, genau wie bei öffentlichen Boards (`createLobbyWithOwnBoard` in `src/site/lobby.ts`, live 4 s).
 
 ## Punktejagd (für später)
 

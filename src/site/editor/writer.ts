@@ -1,4 +1,4 @@
-import type { GeneratedBoard } from '../../boardgen/schema.ts';
+import type { BoardCategory, BoardQuestion, GeneratedBoard } from '../../boardgen/schema.ts';
 import { createLogger, sleep } from '../../core/logger.ts';
 import { NotLoggedInError } from '../errors.ts';
 import type { ActionResult } from '../tafelquiz/page.ts';
@@ -39,20 +39,60 @@ export async function writeBoard(port: BoardEditorPort, board: GeneratedBoard, o
     const end = Date.now() + timeoutMs;
     let s = await port.state();
     while (!pred(s)) {
-      if (Date.now() > end) throw new EditorError(`${what} (Schritt ${s.step ?? '?'}${s.dialog ? `, Dialog: ${s.dialog}` : ''})`);
+      if (Date.now() > end) throw new EditorError(what);
       await sleep(poll);
       s = await port.state();
     }
     return s;
   };
+  /** Clicks a stepper until `read` shows `want`. Every click must count – otherwise the limit is reached. */
+  const stepTo = async (read: (s: EditorState) => number | null, want: number, by: number, click: (d: 1 | -1) => Promise<ActionResult>, what: string) => {
+    for (let have = read(await port.state()); have !== want; ) {
+      if (have === null || (want - have) % by !== 0) throw new EditorError(`${what}: ${have ?? 'nicht lesbar'} statt ${want}`);
+      const before = have;
+      const res = await click(have < want ? 1 : -1);
+      if (!res.ok) throw new EditorError(`${what}: ${res.error ?? 'fehlgeschlagen'}`);
+      have = read(await waitFor((s) => read(s) !== before, `${what} bleibt bei ${before} statt ${want}`, 5000));
+    }
+  };
+
+  /** Opens a tile unless it is open already and returns the state with its panel. */
+  const openTile = async (tile: { category: number; row: number | null }, click: () => Promise<ActionResult>, what: string): Promise<EditorState> => {
+    const open = (s: EditorState) => s.selected?.category === tile.category && s.selected.row === tile.row && s.panel === (tile.row === null ? 'category' : 'question');
+    const s = await port.state();
+    if (open(s)) return s;
+    await step(click(), `${what} öffnen`);
+    return waitFor(open, `${what} öffnet sich nicht`);
+  };
+
+  /** Fills one question and reads it back until everything is in. */
+  const writeQuestion = async (ci: number, qi: number, q: BoardQuestion, category: string): Promise<void> => {
+    const where = `Frage ${qi + 1} in „${category}“`;
+    for (let attempt = 0; ; attempt++) {
+      let have = (await openTile({ category: ci, row: qi }, () => port.openQuestion(ci, qi), where)).question!;
+      if (questionOk(have, q)) return;
+      if (attempt >= 3) throw new EditorError(`${where} lässt sich nicht eintragen`);
+      if (attempt) log.debug(`${where}: nachbessern`);
+      if (have.text !== q.question) await step(port.setQuestionText(q.question), `${where}: Fragetext`);
+      if (have.mc !== !!q.options) {
+        await step(port.setMc(!!q.options), `${where}: Art der Antwort`);
+        have = (await waitFor((s) => s.question?.mc === !!q.options, `${where}: Art der Antwort lässt sich nicht umstellen`)).question!;
+      }
+      for (const [k, o] of (q.options ?? []).entries()) if (have.options[k] !== o) await step(port.setOption(k, o), `${where}: Antwort ${k + 1}`);
+      if (q.options && have.correct !== q.correct) await step(port.setCorrect(q.correct!), `${where}: richtige Antwort`);
+      if (have.note !== (q.note ?? '')) await step(port.setNote(q.note ?? ''), `${where}: Lösung`);
+      await stepTo((s) => s.question?.points ?? null, q.points, 50, (d) => port.changePoints(d), `${where}: Punkte`);
+    }
+  };
 
   const spec = board.spec;
-  const cats = board.categories;
+  const rounds = Array.from({ length: spec.boards }, (_, i) => board.categories.filter((c) => spec.boards === 1 || c.board === i + 1));
+  const total = board.categories.length;
 
-  // Step 1: empty editor, logged in.
+  // Empty editor, logged in.
   opts.onProgress?.('🌐 Öffne den Board-Editor auf quiz-base …');
   await port.start();
-  await waitFor((s) => s.templates.includes('Benutzerdefiniert'), 'Board-Editor lädt nicht');
+  await waitFor((s) => s.ready, 'Board-Editor lädt nicht');
   let loggedIn = await port.loginState();
   if (loggedIn === false && opts.relogin) {
     if ((await opts.relogin().catch(() => false)) === true) {
@@ -63,85 +103,61 @@ export async function writeBoard(port: BoardEditorPort, board: GeneratedBoard, o
   // Only a sure "logged out" stops here; null (unclear) goes on – saving fails later if it really is logged out.
   if (loggedIn === false) throw new NotLoggedInError('Nicht bei quiz-base angemeldet.');
   // The login check may have reloaded the editor (a "logged out" is confirmed on a fresh page).
-  await waitFor((s) => s.templates.includes('Benutzerdefiniert'), 'Board-Editor lädt nicht');
-  await step(port.chooseTemplate('Benutzerdefiniert'), 'Template wählen');
+  await waitFor((s) => s.ready, 'Board-Editor lädt nicht');
 
-  // Step 2: number of boards.
-  await waitFor((s) => s.step === 2, 'Schritt 2 (Board-Anzahl) erscheint nicht');
-  await step(port.clickButton(spec.boards === 2 ? '2 Boards' : '1 Board'), 'Board-Anzahl');
-  await step(port.clickButton('Weiter →'), 'Weiter zu Schritt 3');
+  const openSize = async () => {
+    await step(port.openSize(), '„Größe“ öffnen');
+    await waitFor((s) => s.panel === 'size', '„Größe“ öffnet sich nicht');
+  };
+  const showRound = async (r: number) => {
+    if (spec.boards === 1 || (await port.state()).round === r) return;
+    await step(port.selectRound(r), `Runde ${r} öffnen`);
+    await waitFor((s) => s.round === r, `Runde ${r} öffnet sich nicht`);
+  };
 
-  // Step 3: categories (names, number of questions, board assignment, super categories).
-  await waitFor((s) => s.step === 3, 'Schritt 3 (Kategorien) erscheint nicht');
-  opts.onProgress?.(`🗂️ Lege ${cats.length} Kategorien an …`);
-  for (let round = 0; ; round++) {
-    let s = await port.state();
-    for (let guard = 0; s.categories.length < cats.length && guard < 20; guard++) {
-      await step(port.clickButton('+ Kategorie hinzufügen'), 'Kategorie hinzufügen');
-      s = await port.state();
-    }
-    for (let guard = 0; s.categories.length > cats.length && guard < 20; guard++) {
-      await step(port.deleteCategory(s.categories.length - 1), 'Kategorie löschen');
-      s = await port.state();
-    }
-    for (const [i, c] of cats.entries()) {
-      const have = s.categories[i];
-      if (!have) continue;
-      if (have.name !== c.name) await step(port.setCategoryName(i, c.name), `Kategoriename ${i + 1}`);
-      for (let n = have.count ?? 0, guard = 0; n !== spec.rows && guard < 12; guard++) {
-        await step(port.changeCount(i, n < spec.rows ? 1 : -1), `Fragenanzahl Kategorie ${i + 1}`);
-        n = (await port.state()).categories[i]?.count ?? n;
-      }
-      if (spec.boards === 2 && have.board !== c.board) await step(port.toggleCategoryBoard(i), `Board-Zuordnung Kategorie ${i + 1}`);
-    }
-    for (const [i, name] of board.supercategories.entries()) {
-      if (s.supers[i] !== undefined && s.supers[i] !== name) await step(port.setSuper(i, name), `Oberkategorie ${i + 1}`);
-    }
-    s = await port.state();
-    const wrong = categoryMismatches(s, board);
-    if (!wrong.length) break;
-    if (round >= 2) throw new EditorError(`Kategorien stimmen nicht: ${wrong.join('; ')}`);
-    log.debug(`Kategorien nachbessern: ${wrong.join('; ')}`);
+  opts.onProgress?.(`🗂️ Lege ${total} Kategorien an …`);
+  await openSize();
+  if ((await port.state()).rounds !== spec.boards) {
+    await step(port.setRounds(spec.boards), 'Rundenzahl');
+    await waitFor((s) => s.rounds === spec.boards, `${spec.boards} Runde(n) lassen sich nicht einstellen`);
   }
-  await step(port.clickButton('Weiter →'), 'Weiter zu Schritt 4');
-  await waitFor((s) => s.step === 4, 'Schritt 4 (Fragen) erscheint nicht');
-
-  // Step 4: questions, category by category.
-  for (const [ci, c] of cats.entries()) {
-    opts.onProgress?.(`✏️ Kategorie ${ci + 1}/${cats.length}: ${c.name}`);
-    await step(port.selectCategory(ci + 1), `Kategorie ${ci + 1} wählen`);
-    await waitFor((s) => s.title === `Fragen für: ${c.name}` && s.questions.length === c.questions.length, `Fragen von „${c.name}“ erscheinen nicht`);
-    for (const [qi, q] of c.questions.entries()) {
-      // Fill and verify each question while it is expanded (collapsed rows hide the answer part).
+  // Size and names, round by round: each round has its own size.
+  for (const [ri, cats] of rounds.entries()) {
+    await showRound(ri + 1);
+    await openSize();
+    await stepTo((s) => s.columns.length, cats.length, 1, (d) => port.changeCategories(d), 'Zahl der Kategorien');
+    await stepTo((s) => s.columns[0]?.cells.length ?? null, spec.rows, 1, (d) => port.changeRows(d), 'Fragen je Kategorie');
+    // Only two rounds have a name; with one round quiz-base has no place for the super category.
+    const name = spec.boards === 2 ? board.supercategories[ri] : undefined;
+    for (let attempt = 0; name && (await port.state()).roundName !== name; attempt++) {
+      if (attempt >= 3) throw new EditorError(`Name von Runde ${ri + 1} lässt sich nicht eintragen`);
+      await step(port.setRoundName(name), `Name von Runde ${ri + 1}`);
+    }
+    for (const [ci, c] of cats.entries()) {
       for (let attempt = 0; ; attempt++) {
-        let have = (await port.state()).questions[qi];
-        if (!have) throw new EditorError(`Frage ${qi + 1} in „${c.name}“ fehlt`);
-        if (!have.expanded) {
-          await step(port.expandQuestion(qi), `Frage ${qi + 1} aufklappen`);
-          have = (await port.state()).questions[qi]!;
-        }
-        if (questionOk(have, q)) break;
-        if (attempt >= 3) throw new EditorError(`Frage ${qi + 1} in „${c.name}“ lässt sich nicht eintragen`);
-        if (attempt) log.debug(`„${c.name}“ Frage ${qi + 1}: nachbessern`);
-        if (have.text !== q.question) await step(port.setQuestionText(qi, q.question), `Fragetext ${qi + 1}`);
-        if (have.mc !== !!q.options) await step(port.setMc(qi, !!q.options), `Antwortmöglichkeiten ${qi + 1}`);
-        if (q.options) {
-          const now = (await port.state()).questions[qi]!;
-          for (const [k, o] of q.options.entries()) if (now.options[k] !== o) await step(port.setOption(qi, k, o), `Antwort ${k + 1} von Frage ${qi + 1}`);
-          if (now.correct !== q.correct) await step(port.setCorrect(qi, q.correct!), `Richtige Antwort ${qi + 1}`);
-        } else if (have.note !== q.note) {
-          await step(port.setNote(qi, q.note ?? ''), `Notiz ${qi + 1}`);
-        }
-        for (let p = have.points ?? q.points, guard = 0; p !== q.points && guard < 40; guard++) {
-          await step(port.changePoints(qi, p < q.points ? 1 : -1), `Punkte ${qi + 1}`);
-          p = (await port.state()).questions[qi]?.points ?? p;
-        }
+        const s = await openTile({ category: ci, row: null }, () => port.openCategory(ci), `Kategorie ${ci + 1}`);
+        if (s.categoryName === c.name) break;
+        if (attempt >= 3) throw new EditorError(`Name von Kategorie ${ci + 1} lässt sich nicht eintragen`);
+        await step(port.setCategoryName(c.name), `Name von Kategorie ${ci + 1}`);
       }
     }
-    // Text and points are visible on every row – a last cheap check for the whole category.
-    const s = await port.state();
-    const lost = c.questions.map((q, qi) => (s.questions[qi]?.text === q.question && s.questions[qi]?.points === q.points ? null : qi + 1)).filter((x) => x !== null);
-    if (lost.length) throw new EditorError(`Fragen ${lost.join(', ')} in „${c.name}“ sind wieder verschwunden`);
+  }
+
+  // Questions, category by category.
+  let done = 0;
+  for (const [ri, cats] of rounds.entries()) {
+    await showRound(ri + 1);
+    for (const [ci, c] of cats.entries()) {
+      opts.onProgress?.(`✏️ Kategorie ${++done}/${total}: ${c.name}`);
+      for (const [qi, q] of c.questions.entries()) await writeQuestion(ci, qi, q, c.name);
+    }
+  }
+
+  // Everything is visible on the board – a last look at each round before saving.
+  for (const [ri, cats] of rounds.entries()) {
+    await showRound(ri + 1);
+    const lost = boardMismatches(await port.state(), cats);
+    if (lost.length) throw new EditorError(`Auf dem Board fehlt etwas: ${lost.join('; ')}`);
   }
 
   // Save as own board.
@@ -151,26 +167,27 @@ export async function writeBoard(port: BoardEditorPort, board: GeneratedBoard, o
   return { url: saved.url ?? null };
 }
 
-function categoryMismatches(s: EditorState, board: GeneratedBoard): string[] {
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** Names, points and question texts of the shown round against the board (no question texts in the message). */
+function boardMismatches(s: EditorState, cats: BoardCategory[]): string[] {
   const out: string[] = [];
-  if (s.categories.length !== board.categories.length) out.push(`${s.categories.length} statt ${board.categories.length} Kategorien`);
-  board.categories.forEach((c, i) => {
-    const have = s.categories[i];
-    if (!have) return;
-    if (have.name !== c.name) out.push(`Name ${i + 1}`);
-    if (have.count !== board.spec.rows) out.push(`Anzahl ${i + 1}: ${have.count}`);
-    if (board.spec.boards === 2 && have.board !== c.board) out.push(`Board ${i + 1}`);
-  });
-  board.supercategories.forEach((name, i) => {
-    if (s.supers[i] !== undefined && s.supers[i] !== name) out.push(`Oberkategorie ${i + 1}`);
+  if (s.columns.length !== cats.length) out.push(`${s.columns.length} statt ${cats.length} Kategorien`);
+  cats.forEach((c, ci) => {
+    const col = s.columns[ci];
+    if (!col) return;
+    if (col.name !== norm(c.name)) out.push(`Name von Kategorie ${ci + 1}`);
+    if (col.cells.length !== c.questions.length) out.push(`${col.cells.length} statt ${c.questions.length} Fragen in „${c.name}“`);
+    c.questions.forEach((q, qi) => {
+      const cell = col.cells[qi];
+      if (cell && (cell.points !== q.points || cell.text !== norm(q.question))) out.push(`Frage ${qi + 1} in „${c.name}“`);
+    });
   });
   return out;
 }
 
-function questionOk(have: EditorQuestion, q: GeneratedBoard['categories'][number]['questions'][number]): boolean {
-  if (have.text !== q.question || have.points !== q.points) return false;
-  // Collapsed rows do not show the answer part – only an expanded, checked row counts as done.
-  if (have.mc === null) return false;
-  if (q.options) return have.mc === true && have.correct === q.correct && q.options.every((o, k) => have.options[k] === o);
-  return have.mc === false && have.note === q.note;
+function questionOk(have: EditorQuestion, q: BoardQuestion): boolean {
+  if (have.text !== q.question || have.points !== q.points || have.note !== (q.note ?? '')) return false;
+  if (!q.options) return !have.mc;
+  return have.mc && have.correct === q.correct && q.options.every((o, k) => have.options[k] === o);
 }

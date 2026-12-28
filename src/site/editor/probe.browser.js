@@ -1,6 +1,6 @@
 /*
- * In-page probe for the quiz-base.de account menu and the Tafelquiz BOARD EDITOR
- * (`/configure-lobby?format=tafelquiz`).
+ * In-page probe for the quiz-base.de account menu, the Tafelquiz BOARD EDITOR
+ * (`/configure-lobby?format=tafelquiz`, one page since the relaunch of 26.12.2026) and "Meine Boards".
  *
  * Same rules as src/site/tafelquiz/probe.browser.js: plain browser JavaScript,
  * one `({ ... })` object-literal expression, synchronous methods, JSON-serialisable
@@ -56,18 +56,6 @@
     const backdrop = document.querySelector('[data-testid=dialog-backdrop]');
     return backdrop ? backdrop.parentElement : null;
   },
-  /** Largest ancestor of `el` that still holds only this one `sel` element and not the `stop` button. */
-  rowOf(el, sel, stop) {
-    let e = el;
-    while (e.parentElement && e.parentElement !== document.body) {
-      const p = e.parentElement;
-      if (p.querySelectorAll(sel).length !== 1) break;
-      if (stop && Array.from(p.querySelectorAll('button')).some((b) => this.norm(b.textContent) === stop)) break;
-      e = p;
-    }
-    return e;
-  },
-
   // ───────────────────────── account ─────────────────────────
   /**
    * Since the relaunch of 26.12.2026 the header shows EITHER "Anmelden" (logged out, opens a dialog with the login form)
@@ -133,259 +121,222 @@
   },
 
   // ───────────────────────── editor: reading ─────────────────────────
+  // Left section[aria-label=Board]: "Größe", with two rounds a switch, then the tiles (button[data-tile=<id>]): one per
+  // category, followed by its questions. Only questions have an aria-label ("<category>, <points>: <text>").
+  // Right: a panel for the pressed tile.
+  // A narrow window hides one of the two, so nothing here asks for visibility.
+  boardEl() {
+    return document.querySelector('main section[aria-label="Board"]');
+  },
+  /** The right panel. Its aria-label is the category name, which may be "Board" too – hence by position. */
+  panelEl() {
+    const board = this.boardEl();
+    return (board && Array.from(document.querySelectorAll('main section')).find((s) => s !== board)) || null;
+  },
+  text(el) {
+    return el ? this.norm(el.textContent) : '';
+  },
+  pressed(el) {
+    return !!el && el.getAttribute('aria-pressed') === 'true';
+  },
+  group(label, root) {
+    const g = root && root.querySelector('[role=group][aria-label="' + label + '"]');
+    return g ? Array.from(g.querySelectorAll('button')) : [];
+  },
+  /** Input/textarea of the panel by its <label> text. */
+  field(labels) {
+    const p = this.panelEl();
+    const l = p && Array.from(p.querySelectorAll('label')).find((x) => labels.indexOf(this.text(x)) >= 0);
+    return l ? document.getElementById(l.getAttribute('for')) : null;
+  },
+  roundButtons() {
+    return this.group('Runde', this.boardEl());
+  },
+  /** The categories of the shown round with their tiles. */
+  columns() {
+    const board = this.boardEl();
+    const out = [];
+    if (!board) return out;
+    for (const el of board.querySelectorAll('button[data-tile]')) {
+      if (!el.hasAttribute('aria-label')) {
+        out.push({ el: el, cells: [] });
+      } else if (out.length) {
+        const spans = el.querySelectorAll('span');
+        const text = this.text(spans[spans.length - 1]);
+        out[out.length - 1].cells.push({ el: el, points: parseInt(this.text(spans[0]), 10) || null, text: text === 'Frage fehlt' ? '' : text });
+      }
+    }
+    return out;
+  },
+  /** Which panel is open: 'size', 'category', 'question' or null. */
+  panelKind() {
+    const p = this.panelEl();
+    if (!p) return null;
+    if (this.group('Runden', p).length) return 'size';
+    if (this.group('Art der Antwort', p).length) return 'question';
+    return this.field(['Name']) ? 'category' : null;
+  },
   state() {
-    const main = document.querySelector('main') || document.body;
-    const text = this.t(main);
-    const m = text.match(/Schritt (\d) von (\d)/);
-    const h2 = this.one('main h2');
-    const dlg = this.dialogEl();
+    const cols = this.columns();
+    const kind = this.panelKind();
+    const rounds = this.roundButtons();
+    const panel = this.panelEl();
+    let selected = null;
+    cols.forEach((c, ci) => {
+      if (this.pressed(c.el)) selected = { category: ci, row: null };
+      c.cells.forEach((q, qi) => {
+        if (this.pressed(q.el)) selected = { category: ci, row: qi };
+      });
+    });
+    const roundName = kind === 'size' ? this.field(['Name von Runde 1', 'Name von Runde 2']) : null;
+    const catName = kind === 'category' ? this.field(['Name']) : null;
+    const title = document.querySelector('main input[placeholder="Name des Boards"]');
+    const desc = document.querySelector('main input[placeholder="Beschreibung (optional)"]');
     return {
-      url: location.href,
-      heading: this.t(this.one('main h1')),
-      step: m ? parseInt(m[1], 10) : null,
-      title: this.t(h2),
-      templates: this.all('main h3').map((h) => this.t(h)),
-      boardCountButtons: this.all('main button').map((b) => this.t(b)).filter((x) => /^\d Boards?$/.test(x)),
-      supers: this.all('main input[placeholder="Oberkategorie eingeben..."]').map((i) => i.value),
-      categories: this.categoryRows().map((r) => r.info),
-      // The category tabs appear twice (above and below the questions).
-      tabs: new Set(this.all('main button[aria-label^="Kategorie "]').map((b) => b.getAttribute('aria-label')).filter((l) => /^Kategorie \d+$/.test(l))).size,
-      questions: this.questionRows().map((r) => r.info),
-      dialog: dlg ? this.t(dlg).slice(0, 300) : null,
-      buttons: this.all('main button').map((b) => this.t(b)).filter((x) => x && x.length < 40),
+      ready: cols.length > 0,
+      rounds: rounds.length || 1,
+      round: Math.max(0, rounds.findIndex((b) => this.pressed(b))) + 1,
+      columns: cols.map((c) => ({ name: this.text(c.el), cells: c.cells.map((q) => ({ points: q.points, text: q.text })) })),
+      panel: kind,
+      selected: selected,
+      roundName: roundName ? roundName.value : null,
+      categoryName: catName ? catName.value : null,
+      question: kind === 'question' ? this.questionInfo(panel) : null,
+      // Only shown when logged in.
+      meta: title ? { title: title.value, description: desc ? desc.value : '' } : null,
     };
   },
-
-  /** Step 3: one row per category (name input, "Fragen: n", Board 1/2 toggle, add/remove). */
-  categoryRows() {
-    const sel = 'input[placeholder="Kategorienamen eingeben..."]';
-    return this.all('main ' + sel).map((input) => {
-      const row = this.rowOf(input, sel, '+ Kategorie hinzufügen');
-      const cm = this.t(row).match(/Fragen:\s*(\d+)/);
-      const toggle = this.all('button', row).find((b) => /^Board \d$/.test(this.t(b)));
-      return {
-        row: row,
-        input: input,
-        info: {
-          name: input.value,
-          count: cm ? parseInt(cm[1], 10) : null,
-          board: toggle ? parseInt(this.t(toggle).slice(6), 10) : null,
-        },
-      };
-    });
+  questionInfo(panel) {
+    const q = this.field(['Frage']);
+    const mc = this.pressed(this.group('Art der Antwort', panel).find((b) => this.text(b) === 'Vier Antworten'));
+    // "Lösung" with a free answer, "Notiz" next to four answers – only the host sees both.
+    const note = this.field(['Lösung', 'Notiz']);
+    const correct = this.correctButtons(panel).findIndex((b) => this.pressed(b));
+    const more = this.btnIn(panel, 'Mehr Punkte');
+    return {
+      text: q ? q.value : '',
+      points: more ? parseInt(this.text(more.previousElementSibling), 10) || null : null,
+      mc: mc,
+      note: note ? note.value : '',
+      options: mc ? this.optionInputs(panel).map((i) => i.value) : [],
+      correct: mc && correct >= 0 ? correct : null,
+    };
   },
-
-  /** Step 4: one row per question of the selected category (header + expandable panel). */
-  questionRows() {
-    const sel = 'input[placeholder="Frage eingeben..."]';
-    return this.all('main ' + sel).map((input) => {
-      const row = this.rowOf(input, sel, '+ Frage hinzufügen');
-      const ptsEl = this.all('span', row).find((s) => /^\d+ Punkte$/.test(this.t(s)));
-      const box = row.querySelector('input[type=checkbox]');
-      const note = row.querySelector('textarea');
-      const options = Array.from(row.querySelectorAll('input[placeholder^="Antwort "]'));
-      const radios = Array.from(row.querySelectorAll('input[type=radio]'));
-      const correct = radios.findIndex((r) => r.checked);
-      return {
-        row: row,
-        input: input,
-        info: {
-          text: input.value,
-          points: ptsEl ? parseInt(this.t(ptsEl), 10) : null,
-          expanded: !!this.btn('Einklappen', row),
-          mc: box && this.vis(box) ? !!box.checked : null,
-          note: note && this.vis(note) ? note.value : null,
-          options: options.filter((o) => this.vis(o)).map((o) => o.value),
-          correct: correct >= 0 && options.length ? correct : null,
-        },
-      };
-    });
+  optionInputs(panel) {
+    return Array.from(panel.querySelectorAll('[role=group][aria-label="Antworten"] input'));
+  },
+  correctButtons(panel) {
+    return this.group('Antworten', panel).filter((b) => / ist richtig$/.test(b.getAttribute('aria-label') || ''));
+  },
+  /** Button by aria-label or text, visible or not. */
+  btnIn(root, label) {
+    return (root && Array.from(root.querySelectorAll('button')).find((b) => this.norm(b.getAttribute('aria-label')) === label || this.text(b) === label)) || null;
   },
 
   // ───────────────────────── editor: actions ─────────────────────────
-  chooseTemplate(name) {
-    const h = this.all('main h3').find((x) => this.t(x) === name);
-    if (!h) return { ok: false, error: 'Template fehlt: ' + name };
-    let e = h;
-    while (e && getComputedStyle(e).cursor !== 'pointer') e = e.parentElement;
-    (e || h).click();
+  press(el, what) {
+    if (!el) return { ok: false, error: what + ' fehlt' };
+    if (el.disabled) return { ok: false, error: what + ' ist gesperrt' };
+    el.click();
     return { ok: true };
   },
-  clickButton(label) {
-    return this.click(label, document.querySelector('main'));
-  },
-  dismissDialog() {
-    const d = this.dialogEl();
-    if (!d) return { ok: true };
-    const b = Array.from(d.querySelectorAll('button')).find((x) => /^(OK|Ok|Okay|Schließen|Verstanden)$/.test(this.norm(x.textContent)) || this.norm(x.getAttribute('aria-label')) === 'Schließen');
-    if (b) {
-      b.click();
-      return { ok: true };
-    }
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    return { ok: true };
-  },
-
-  // step 3
-  setSuper(i, value) {
-    const inputs = this.all('main input[placeholder="Oberkategorie eingeben..."]');
-    if (!inputs[i]) return { ok: false, error: 'Oberkategorie ' + (i + 1) + ' fehlt' };
-    this.setInput(inputs[i], value);
-    return { ok: true };
-  },
-  setCategoryName(i, value) {
-    const r = this.categoryRows()[i];
-    if (!r) return { ok: false, error: 'Kategorie ' + (i + 1) + ' fehlt' };
-    this.setInput(r.input, value);
-    return { ok: true };
-  },
-  /** One click on "Frage hinzufügen" (+1) or "Frage entfernen" (-1) of category i. */
-  changeCount(i, delta) {
-    const r = this.categoryRows()[i];
-    if (!r) return { ok: false, error: 'Kategorie ' + (i + 1) + ' fehlt' };
-    return this.click(delta > 0 ? 'Frage hinzufügen' : 'Frage entfernen', r.row);
-  },
-  toggleCategoryBoard(i) {
-    const r = this.categoryRows()[i];
-    if (!r) return { ok: false, error: 'Kategorie ' + (i + 1) + ' fehlt' };
-    const b = this.all('button', r.row).find((x) => /^Board \d$/.test(this.t(x)));
-    if (!b) return { ok: false, error: 'Board-Umschalter fehlt' };
-    b.click();
-    return { ok: true };
-  },
-  deleteCategory(i) {
-    const r = this.categoryRows()[i];
-    if (!r) return { ok: false, error: 'Kategorie ' + (i + 1) + ' fehlt' };
-    return this.click('Kategorie löschen', r.row);
-  },
-
-  // step 4
-  selectCategory(n) {
-    return this.click('Kategorie ' + n, document.querySelector('main'));
-  },
-  expandQuestion(i) {
-    const r = this.questionRows()[i];
-    if (!r) return { ok: false, error: 'Frage ' + (i + 1) + ' fehlt' };
-    if (this.btn('Einklappen', r.row)) return { ok: true };
-    return this.click('Ausklappen', r.row);
-  },
-  setQuestionText(i, value) {
-    const r = this.questionRows()[i];
-    if (!r) return { ok: false, error: 'Frage ' + (i + 1) + ' fehlt' };
-    this.setInput(r.input, value);
-    return { ok: true };
-  },
-  /** Checkbox "Antwortmöglichkeiten anzeigen": on = multiple choice, off = host note. */
-  setMc(i, on) {
-    const r = this.questionRows()[i];
-    if (!r) return { ok: false, error: 'Frage ' + (i + 1) + ' fehlt' };
-    const box = r.row.querySelector('input[type=checkbox]');
-    if (!box) return { ok: false, error: 'MC-Schalter fehlt (Frage zugeklappt?)' };
-    if (!!box.checked !== !!on) box.click();
-    return { ok: true };
-  },
-  setNote(i, value) {
-    const r = this.questionRows()[i];
-    const ta = r && r.row.querySelector('textarea');
-    if (!ta || !this.vis(ta)) return { ok: false, error: 'Notizfeld fehlt (Frage ' + (i + 1) + ')' };
-    this.setInput(ta, value);
-    return { ok: true };
-  },
-  setOption(i, k, value) {
-    const r = this.questionRows()[i];
-    const o = r && r.row.querySelectorAll('input[placeholder^="Antwort "]')[k];
-    if (!o) return { ok: false, error: 'Antwort ' + (k + 1) + ' fehlt (Frage ' + (i + 1) + ')' };
-    this.setInput(o, value);
-    return { ok: true };
-  },
-  setCorrect(i, k) {
-    const r = this.questionRows()[i];
-    const radio = r && r.row.querySelectorAll('input[type=radio]')[k];
-    if (!radio) return { ok: false, error: 'Auswahl ' + (k + 1) + ' fehlt (Frage ' + (i + 1) + ')' };
-    if (!radio.checked) radio.click();
-    return { ok: true };
-  },
-  /** One click on the points stepper of question i (quiz-base steps by 50). */
-  changePoints(i, delta) {
-    const r = this.questionRows()[i];
-    if (!r) return { ok: false, error: 'Frage ' + (i + 1) + ' fehlt' };
-    return this.click(delta > 0 ? 'Punkte erhöhen' : 'Punkte verringern', r.row);
-  },
-
-  // ───────────────────────── save dialog ─────────────────────────
-  // Step 4 "Board speichern" (only when logged in) opens a modal titled "Board speichern" with
-  // #save-board-name (required), #save-board-description and the buttons Abbrechen / Speichern.
-  // There is no visibility option: saved boards are drafts ("Entwurf"). The modal closes only
-  // after a successful save (toast "Board wurde erfolgreich gespeichert").
-  saveDialogRoot() {
-    const name = this.one('#save-board-name');
-    if (!name) return null;
-    let e = name;
-    while (e.parentElement && e.parentElement !== document.body) {
-      const p = e.parentElement;
-      if (Array.from(p.querySelectorAll('button')).some((b) => this.norm(b.textContent) === 'Speichern')) return p;
-      e = p;
-    }
-    return null;
-  },
-  saveDialog() {
-    const name = this.one('#save-board-name');
-    const desc = this.one('#save-board-description');
-    const root = this.saveDialogRoot();
-    const btn = root ? Array.from(root.querySelectorAll('button')).find((b) => this.norm(b.textContent) === 'Speichern') : null;
-    return {
-      open: !!name,
-      name: name ? name.value : null,
-      description: desc ? desc.value : null,
-      canSave: !!btn && !btn.disabled,
-    };
-  },
-  fillSave(field, value) {
-    const el = this.one(field === 'name' ? '#save-board-name' : '#save-board-description');
-    if (!el) return { ok: false, error: 'Speichern-Dialog fehlt' };
+  type(el, value, what) {
+    if (!el) return { ok: false, error: what + ' fehlt' };
     this.setInput(el, value);
     return { ok: true };
   },
-  confirmSave() {
-    const root = this.saveDialogRoot();
-    if (!root) return { ok: false, error: 'Speichern-Dialog fehlt' };
-    return this.click('Speichern', root);
+  openSize() {
+    const board = this.boardEl();
+    return this.press(board && Array.from(board.querySelectorAll('button:not([data-tile])')).find((b) => this.text(b) === 'Größe'), '„Größe“');
   },
-  /** Toasts after saving (the texts are fixed; nothing account-specific is read). */
-  saveFeedback() {
-    const text = this.t(document.body);
-    return {
-      saved: text.indexOf('Board wurde erfolgreich gespeichert') >= 0,
-      error: text.indexOf('Fehler beim Speichern des Boards') >= 0 ? 'Fehler beim Speichern des Boards' : text.indexOf('Bitte gib dem Board einen Namen') >= 0 ? 'Bitte gib dem Board einen Namen' : null,
-    };
+  setRounds(n) {
+    return this.press(this.group('Runden', this.panelEl())[n - 1], 'Rundenzahl');
+  },
+  selectRound(n) {
+    return this.press(this.roundButtons()[n - 1], 'Runde ' + n);
+  },
+  setRoundName(value) {
+    return this.type(this.field(['Name von Runde 1', 'Name von Runde 2']), value, 'Name der Runde');
+  },
+  /** One click on the steppers of "Größe": categories of the shown round, questions of all its categories. */
+  changeCategories(delta) {
+    return this.press(this.btnIn(this.panelEl(), delta > 0 ? 'Mehr Kategorien' : 'Weniger Kategorien'), 'Kategorien-Zähler');
+  },
+  changeRows(delta) {
+    return this.press(this.btnIn(this.panelEl(), delta > 0 ? 'Mehr Fragen' : 'Weniger Fragen'), 'Fragen-Zähler');
+  },
+  openCategory(c) {
+    const col = this.columns()[c];
+    return this.press(col && col.el, 'Kategorie ' + (c + 1));
+  },
+  setCategoryName(value) {
+    return this.type(this.panelKind() === 'category' ? this.field(['Name']) : null, value, 'Kategoriename');
+  },
+  openQuestion(c, r) {
+    const col = this.columns()[c];
+    return this.press(col && col.cells[r] && col.cells[r].el, 'Frage ' + (r + 1) + ' in Kategorie ' + (c + 1));
+  },
+  setQuestionText(value) {
+    return this.type(this.field(['Frage']), value, 'Fragefeld');
+  },
+  setMc(on) {
+    return this.press(this.group('Art der Antwort', this.panelEl()).find((b) => this.text(b) === (on ? 'Vier Antworten' : 'Freie Antwort')), 'Art der Antwort');
+  },
+  setNote(value) {
+    return this.type(this.field(['Lösung', 'Notiz']), value, 'Lösungsfeld');
+  },
+  setOption(k, value) {
+    const p = this.panelEl();
+    return this.type(p && this.optionInputs(p)[k], value, 'Antwort ' + (k + 1));
+  },
+  setCorrect(k) {
+    const p = this.panelEl();
+    return this.press(p && this.correctButtons(p)[k], 'Richtige Antwort ' + (k + 1));
+  },
+  /** One click on the points stepper (50 per click, 50–10000). */
+  changePoints(delta) {
+    return this.press(this.btnIn(this.panelEl(), delta > 0 ? 'Mehr Punkte' : 'Weniger Punkte'), 'Punkte-Zähler');
+  },
+
+  // ───────────────────────── saving ─────────────────────────
+  // Logged in, name and description sit in the page header. "Speichern" saves a private draft ("Entwurf") and puts
+  // its id into the URL (&board=<uuid>); saving again updates that board. Logged out it opens the login dialog.
+  setMeta(field, value) {
+    const el = document.querySelector('main input[placeholder="' + (field === 'title' ? 'Name des Boards' : 'Beschreibung (optional)') + '"]');
+    return this.type(el, value, field === 'title' ? 'Name des Boards' : 'Beschreibung');
+  },
+  clickSave() {
+    return this.press(this.btnIn(document.querySelector('main'), 'Speichern'), '„Speichern“');
+  },
+  /** boardId = saved. error: only quiz-base's fixed messages, never other page text. */
+  saveResult() {
+    const id = new URLSearchParams(location.search).get('board');
+    const text = this.text(document.body);
+    const errors = ['Fehler beim Speichern des Boards', 'Das Board konnte so nicht gespeichert werden', 'Gib dem Board einen Namen'];
+    return { boardId: id && /^[0-9a-f-]{36}$/i.test(id) ? id : null, error: errors.find((e) => text.indexOf(e) >= 0) || null };
   },
 
   // ───────────────────────── "Meine Boards" (/profil/boards) ─────────────────────────
-  // One card per board: h3 = name, a status badge (Entwurf / In Prüfung / Veröffentlicht / Fork),
-  // button[aria-label="Mehr Optionen"] (aria-haspopup=menu) → [role=menu] with [role=menuitem]
-  // Bearbeiten · Lobby erstellen · Umbenennen · Veröffentlichen · Duplizieren · Löschen.
+  // ul[aria-label=Boards][aria-busy] > li: a[href="/profil/boards/edit/<uuid>"] with the name as first text and a
+  // status (Entwurf / In Prüfung / Veröffentlicht), button "Lobby erstellen", button[aria-label="Mehr Optionen"] →
+  // [role=menu] with Bearbeiten · Lobby erstellen · Umbenennen · Veröffentlichen · Duplizieren · Löschen.
   boardCards() {
-    const menuSel = 'button[aria-label="Mehr Optionen"]';
-    return this.all('main h3')
-      .map((h) => {
-        let e = h;
-        while (e.parentElement && e.parentElement !== document.body && e.parentElement.querySelectorAll('h3').length === 1) {
-          e = e.parentElement;
-          if (e.querySelector(menuSel)) break;
-        }
-        const menu = e.querySelector(menuSel);
-        if (!menu) return null;
-        const badge = this.all('span', e).map((s) => this.t(s)).find((x) => /^(Entwurf|In Prüfung|Veröffentlicht)$/.test(x));
-        return { el: e, menu: menu, info: { name: this.t(h), status: badge || null } };
+    return this.all('main ul[aria-label="Boards"] > li')
+      .map((li) => {
+        const a = li.querySelector('a[href*="/profil/boards/edit/"]');
+        const menu = li.querySelector('button[aria-label="Mehr Optionen"]');
+        if (!a || !menu) return null;
+        // Leaf spans with text (the first span only holds an icon).
+        const spans = Array.from(a.querySelectorAll('span')).filter((s) => !s.children.length).map((s) => this.text(s)).filter((x) => x);
+        return { menu: menu, info: { name: spans[0] || '', status: spans.slice(1).find((x) => /^(Entwurf|In Prüfung|Veröffentlicht)$/.test(x)) || null } };
       })
       .filter((c) => c);
   },
   myBoards() {
     const main = document.querySelector('main');
-    const text = this.t(main);
+    const list = main && main.querySelector('ul[aria-label="Boards"]');
     return {
-      heading: this.t(this.one('main h1')),
-      loaded: text.indexOf('Noch keine Quiz Boards erstellt') >= 0 || /\d+ Boards? gefunden/.test(text),
+      loaded: list ? list.getAttribute('aria-busy') !== 'true' : /Noch keine Boards/.test(this.t(main)),
       boards: this.boardCards().map((c) => c.info),
     };
   },

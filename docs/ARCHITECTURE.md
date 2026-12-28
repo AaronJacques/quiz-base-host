@@ -32,7 +32,7 @@ src/
 ├── site/                  "Wie sieht quiz-base aus?"  – das gesamte DOM-Wissen
 │   ├── lobby.ts           Wizard: Format → öffentliches oder eigenes Board → Vorschau → Warteraum
 │   ├── editor/            Account-Menü, Tafelquiz-Board-Editor (`/configure-lobby?format=tafelquiz`), „Meine Boards“
-│   │   ├── probe.browser.js   In-Page-Skript: Login-Status, Editor-Schritte, Speichern-Dialog, Meine Boards (reines Browser-JS)
+│   │   ├── probe.browser.js   In-Page-Skript: Login-Status, Board-Editor, Speichern, Meine Boards (reines Browser-JS)
 │   │   ├── page.ts            BoardEditorPort + Fassade über dem Probe (speichern, Editor-Link, löschen)
 │   │   └── writer.ts          writeBoard(): Board über den Port eintragen, jede Eingabe zurücklesen, speichern
 │   └── tafelquiz/
