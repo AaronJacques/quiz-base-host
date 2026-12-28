@@ -16,76 +16,86 @@ const PROBE_SRC = readFileSync(new URL('./probe.browser.js', import.meta.url), '
   .trim()
   .replace(/;\s*$/, '');
 
-export interface EditorCategory {
-  name: string;
-  count: number | null;
-  /** 1 or 2 with two boards, null with one board. */
-  board: number | null;
+/** A question tile on the board (left). */
+export interface EditorCell {
+  points: number | null;
+  /** Question text, '' while the question is missing. */
+  text: string;
 }
 
+export interface EditorColumn {
+  name: string;
+  cells: EditorCell[];
+}
+
+/** The open question (right panel). */
 export interface EditorQuestion {
   text: string;
   points: number | null;
-  expanded: boolean;
-  /** Multiple choice on (options) or off (host note); null while collapsed. */
-  mc: boolean | null;
-  note: string | null;
+  /** "Vier Antworten" instead of "Freie Antwort". */
+  mc: boolean;
+  /** "Lösung" (free answer) or "Notiz" (four answers) – only the host sees it. */
+  note: string;
   options: string[];
   correct: number | null;
 }
 
 export interface EditorState {
-  url: string;
-  heading: string;
-  /** "Schritt n von 4" of the editor, null outside the editor. */
-  step: number | null;
-  title: string;
-  templates: string[];
-  boardCountButtons: string[];
-  supers: string[];
-  categories: EditorCategory[];
-  /** Category tabs in step 4. */
-  tabs: number;
-  questions: EditorQuestion[];
-  dialog: string | null;
-  buttons: string[];
+  /** The board is on the page. */
+  ready: boolean;
+  rounds: number;
+  /** The shown round (1-based). `columns` and the counters of "Größe" belong to it. */
+  round: number;
+  columns: EditorColumn[];
+  /** Which panel is open on the right. */
+  panel: 'size' | 'category' | 'question' | null;
+  /** The pressed tile; row null = the category itself. */
+  selected: { category: number; row: number | null } | null;
+  /** Only in "Größe" with two rounds. */
+  roundName: string | null;
+  categoryName: string | null;
+  question: EditorQuestion | null;
+  /** Name and description in the page header – null when logged out. */
+  meta: SaveMeta | null;
 }
 
-/** quiz-base's save dialog asks only for name and description – saved boards are private drafts. */
+/** quiz-base asks only for name and description – saved boards are private drafts. */
 export interface SaveMeta {
   title: string;
   description: string;
 }
 
 export interface SaveResult extends ActionResult {
-  /** Editor link of the saved board ("Meine Boards" → Bearbeiten). Shows the solutions – DM/terminal only. */
+  /** Editor link of the saved board. Shows the solutions – DM/terminal only. */
   url?: string | null;
 }
 
-/** What the board writer needs from the editor page – lets tests swap in a fake. */
+/** What the board writer needs from the editor page – lets tests swap in a fake. Indexes are 0-based, rounds 1-based. */
 export interface BoardEditorPort {
-  /** Opens the empty Tafelquiz editor (step 1). */
+  /** Opens an empty Tafelquiz editor (one round, 4 × 4). */
   start(): Promise<void>;
   state(): Promise<EditorState>;
   /** true/false from the user menu; null if it cannot be determined (null is never "logged out"). */
   loginState(): Promise<boolean | null>;
-  chooseTemplate(name: string): Promise<ActionResult>;
-  clickButton(label: string): Promise<ActionResult>;
-  dismissDialog(): Promise<ActionResult>;
-  setSuper(i: number, value: string): Promise<ActionResult>;
-  setCategoryName(i: number, value: string): Promise<ActionResult>;
-  changeCount(i: number, delta: 1 | -1): Promise<ActionResult>;
-  toggleCategoryBoard(i: number): Promise<ActionResult>;
-  deleteCategory(i: number): Promise<ActionResult>;
-  /** 1-based category tab in step 4. */
-  selectCategory(n: number): Promise<ActionResult>;
-  expandQuestion(i: number): Promise<ActionResult>;
-  setQuestionText(i: number, value: string): Promise<ActionResult>;
-  setMc(i: number, on: boolean): Promise<ActionResult>;
-  setNote(i: number, value: string): Promise<ActionResult>;
-  setOption(i: number, k: number, value: string): Promise<ActionResult>;
-  setCorrect(i: number, k: number): Promise<ActionResult>;
-  changePoints(i: number, delta: 1 | -1): Promise<ActionResult>;
+  /** Opens the panel "Größe" (rounds, categories, questions per category). */
+  openSize(): Promise<ActionResult>;
+  setRounds(n: 1 | 2): Promise<ActionResult>;
+  selectRound(n: number): Promise<ActionResult>;
+  setRoundName(value: string): Promise<ActionResult>;
+  changeCategories(delta: 1 | -1): Promise<ActionResult>;
+  changeRows(delta: 1 | -1): Promise<ActionResult>;
+  openCategory(c: number): Promise<ActionResult>;
+  /** Name of the open category. */
+  setCategoryName(value: string): Promise<ActionResult>;
+  openQuestion(c: number, r: number): Promise<ActionResult>;
+  /** The following act on the open question. */
+  setQuestionText(value: string): Promise<ActionResult>;
+  setMc(on: boolean): Promise<ActionResult>;
+  setNote(value: string): Promise<ActionResult>;
+  setOption(k: number, value: string): Promise<ActionResult>;
+  setCorrect(k: number): Promise<ActionResult>;
+  /** ±50 points. */
+  changePoints(delta: 1 | -1): Promise<ActionResult>;
   /** Saves the filled editor as own board (needs a quiz-base login). */
   save(meta: SaveMeta): Promise<SaveResult>;
 }
@@ -154,7 +164,7 @@ export class BoardEditorPage implements BoardEditorPort {
    * loaded page. While the page renews an expired session the menu shows the login form – on the small server up
    * to ~10 s after loading (12/2026: false "logged out" in the keep-alive and in a board creation, 3 s before or
    * right after the page's refresh came back 200). The reload waits for a running token request first. It puts
-   * the page back to the start of the current URL (editor step 1, lobby wizard start).
+   * the page back to the start of the current URL (an empty editor).
    */
   async loginState(opts: { attempts?: number; gapMs?: number; signal?: AbortSignal; confirm?: boolean } = {}): Promise<boolean | null> {
     const first = await loginStateWith(() => this.readLogin(opts.signal), opts);
@@ -233,59 +243,49 @@ export class BoardEditorPage implements BoardEditorPort {
     return this.call('account');
   }
 
-  chooseTemplate = (name: string) => this.act('chooseTemplate', name);
-  clickButton = (label: string) => this.act('clickButton', label);
-  dismissDialog = () => this.act('dismissDialog');
-  setSuper = (i: number, v: string) => this.act('setSuper', i, v);
-  setCategoryName = (i: number, v: string) => this.act('setCategoryName', i, v);
-  changeCount = (i: number, d: 1 | -1) => this.act('changeCount', i, d);
-  toggleCategoryBoard = (i: number) => this.act('toggleCategoryBoard', i);
-  deleteCategory = (i: number) => this.act('deleteCategory', i);
-  selectCategory = (n: number) => this.act('selectCategory', n);
-  expandQuestion = (i: number) => this.act('expandQuestion', i);
-  setQuestionText = (i: number, v: string) => this.act('setQuestionText', i, v);
-  setMc = (i: number, on: boolean) => this.act('setMc', i, on);
-  setNote = (i: number, v: string) => this.act('setNote', i, v);
-  setOption = (i: number, k: number, v: string) => this.act('setOption', i, k, v);
-  setCorrect = (i: number, k: number) => this.act('setCorrect', i, k);
-  changePoints = (i: number, d: 1 | -1) => this.act('changePoints', i, d);
+  openSize = () => this.act('openSize');
+  setRounds = (n: 1 | 2) => this.act('setRounds', n);
+  selectRound = (n: number) => this.act('selectRound', n);
+  setRoundName = (v: string) => this.act('setRoundName', v);
+  changeCategories = (d: 1 | -1) => this.act('changeCategories', d);
+  changeRows = (d: 1 | -1) => this.act('changeRows', d);
+  openCategory = (c: number) => this.act('openCategory', c);
+  setCategoryName = (v: string) => this.act('setCategoryName', v);
+  openQuestion = (c: number, r: number) => this.act('openQuestion', c, r);
+  setQuestionText = (v: string) => this.act('setQuestionText', v);
+  setMc = (on: boolean) => this.act('setMc', on);
+  setNote = (v: string) => this.act('setNote', v);
+  setOption = (k: number, v: string) => this.act('setOption', k, v);
+  setCorrect = (k: number) => this.act('setCorrect', k);
+  changePoints = (d: 1 | -1) => this.act('changePoints', d);
 
   /**
-   * "Board speichern" → modal (name, description) → "Speichern". quiz-base saves a private draft;
-   * the modal closes only on success. Afterwards the editor link is looked up in "Meine Boards".
+   * Fills name and description in the page header and clicks "Speichern". quiz-base saves a private draft and puts
+   * its id into the URL – that is the proof, and the editor link is built from it.
    */
   async save(meta: SaveMeta): Promise<SaveResult> {
-    const open = await this.act('clickButton', 'Board speichern');
-    if (!open.ok) return { ok: false, error: open.error === 'Button fehlt: Board speichern' ? '„Board speichern“ fehlt (nicht angemeldet?)' : open.error };
-    if (!(await this.until(async () => (await this.call<SaveDialog>('saveDialog')).open, 5000))) return { ok: false, error: 'Speichern-Dialog erscheint nicht' };
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await this.act('fillSave', 'name', meta.title);
-      await this.act('fillSave', 'description', meta.description);
-      await sleep(200);
-      const d = await this.call<SaveDialog>('saveDialog');
-      if (d.name === meta.title && d.description === meta.description && d.canSave) break;
-      if (attempt === 2) return { ok: false, error: 'Name/Beschreibung lassen sich nicht eintragen' };
+    for (let attempt = 0; ; attempt++) {
+      const have = (await this.state()).meta;
+      if (have?.title === meta.title && have.description === meta.description) break;
+      if (attempt === 3) return { ok: false, error: have ? 'Name/Beschreibung lassen sich nicht eintragen' : 'Das Feld für den Namen fehlt (nicht angemeldet?)' };
+      await this.act('setMeta', 'title', meta.title);
+      await this.act('setMeta', 'description', meta.description);
+      await sleep(300);
     }
-    const clicked = await this.act('confirmSave');
+    const clicked = await this.act('clickSave');
     if (!clicked.ok) return clicked;
 
-    let error: string | null = null;
-    const closed = await this.until(async () => {
-      const [d, fb] = await Promise.all([this.call<SaveDialog>('saveDialog'), this.call<{ saved: boolean; error: string | null }>('saveFeedback')]);
-      error = fb.error;
-      return !d.open || fb.saved;
+    let res: { boardId: string | null; error: string | null } = { boardId: null, error: null };
+    await this.until(async () => {
+      res = await this.call('saveResult');
+      return !!(res.boardId || res.error);
     }, 30000);
-    if (!closed) return { ok: false, error: error ?? 'Speichern dauert zu lange (Dialog bleibt offen)' };
+    if (!res.boardId) return { ok: false, error: res.error ?? 'quiz-base bestätigt das Speichern nicht' };
     log.info(`Board „${meta.title}“ gespeichert (Entwurf)`);
-    const url = await this.ownBoardLink(meta.title).catch((e: Error) => {
-      log.warn(`Link zum Board nicht gefunden: ${e.message}`);
-      return null;
-    });
-    return { ok: true, url };
+    return { ok: true, url: `${this.baseUrl}/profil/boards/edit/${res.boardId}` };
   }
 
-  /** Own boards from "Meine Boards" (name + status badge). */
+  /** Own boards from "Meine Boards" (name + status). */
   async myBoards(): Promise<OwnBoard[]> {
     await this.driver.goto(`${this.baseUrl}/profil/boards`);
     if (!(await this.until(async () => (await this.call<MyBoards>('myBoards')).loaded, 15000))) {
@@ -295,16 +295,6 @@ export class BoardEditorPage implements BoardEditorPort {
     return (await this.call<MyBoards>('myBoards')).boards;
   }
 
-  /** Editor link of an own board: "Meine Boards" → "Mehr Optionen" → "Bearbeiten" (opens the editor, changes nothing). */
-  async ownBoardLink(title: string): Promise<string | null> {
-    const boards = await this.myBoards();
-    if (!boards.some((b) => norm(b.name) === norm(title))) return null;
-    await this.menuItem(title, 'Bearbeiten');
-    let url = '';
-    const ok = await this.until(async () => (url = await this.driver.currentUrl()).includes('/profil/boards/edit/'), 10000);
-    return ok ? url : null;
-  }
-
   /** Deletes an own board ("Mehr Optionen" → "Löschen" → confirm). Returns false if there is none. */
   async deleteOwnBoard(title: string): Promise<boolean> {
     const count = (bs: OwnBoard[]) => bs.filter((b) => norm(b.name) === norm(title)).length;
@@ -312,9 +302,8 @@ export class BoardEditorPage implements BoardEditorPort {
     if (!before) return false;
     await this.menuItem(title, 'Löschen');
     if (!(await this.until(async () => (await this.call<ActionResult>('confirmDialog', 'Löschen')).ok, 5000))) throw new Error('Löschen: Bestätigung erscheint nicht');
-    // While the request runs the list shows a loading state without cards – so wait until it is
-    // loaded again with one card less, then verify on a fresh page load (closing the browser
-    // earlier would cancel the request).
+    // Wait until the list is there with one board less, then verify on a fresh page load (closing the
+    // browser while the request runs would cancel it).
     await this.until(async () => {
       const m = await this.call<MyBoards>('myBoards');
       return m.loaded && count(m.boards) < before;
@@ -352,16 +341,8 @@ export interface OwnBoard {
 }
 
 interface MyBoards {
-  heading: string;
   loaded: boolean;
   boards: OwnBoard[];
 }
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-
-interface SaveDialog {
-  open: boolean;
-  name: string | null;
-  description: string | null;
-  canSave: boolean;
-}

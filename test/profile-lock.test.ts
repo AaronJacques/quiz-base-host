@@ -5,11 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { closeOpenBrowsers, openBrowserCount, PlaywrightDriver } from '../src/browser/playwright-driver.ts';
+import { closeOpenBrowsers, launchChannel, openBrowserCount, PlaywrightDriver } from '../src/browser/playwright-driver.ts';
 import { ProfileBusyError, profileLock, ProfileLock, ProfileWaitAbortedError } from '../src/browser/profile-lock.ts';
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('launchChannel', () => {
+  it('macOS: headless and visible browser are the same Chromium, so both can read the login cookies', () => {
+    expect(launchChannel(true, 'darwin')).toBe('chromium');
+    expect(launchChannel(false, 'darwin')).toBeUndefined();
+  });
+  it('Linux (server) keeps the headless shell', () => {
+    expect(launchChannel(true, 'linux')).toBeUndefined();
+  });
 });
 
 describe('ProfileLock', () => {
