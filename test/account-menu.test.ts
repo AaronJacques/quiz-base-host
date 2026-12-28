@@ -19,7 +19,9 @@ const hasChromium = (() => {
   }
 })();
 
-describe.skipIf(!hasChromium)('BoardEditorPage on a stand-in user menu', () => {
+// Old header (one button "Benutzermenu") and the one since the relaunch of 26.12.2026 ("Anmelden" opens a login dialog,
+// logged in there is "Benutzermenü" instead).
+describe.skipIf(!hasChromium).each([['old', ''], ['relaunch', '1']])('BoardEditorPage on a stand-in user menu (%s)', (_name, relaunch) => {
   let browser: Browser;
   let page: Page;
   let driver: BrowserDriver;
@@ -51,8 +53,9 @@ describe.skipIf(!hasChromium)('BoardEditorPage on a stand-in user menu', () => {
     await page.goto(URL_);
     await page.evaluate((s) => {
       localStorage.clear();
+      localStorage.relaunch = s.relaunch;
       for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v);
-    }, storage);
+    }, { relaunch, ...storage } as Record<string, string>);
     await page.goto(URL_);
   }
   const loads = () => page.evaluate(() => Number(localStorage.loads));
@@ -98,5 +101,15 @@ describe.skipIf(!hasChromium)('BoardEditorPage on a stand-in user menu', () => {
   it('login() while already logged in does nothing', async () => {
     await load({ auth: 'in' });
     expect(await new BoardEditorPage(driver, 'https://qb.test').login({ email: 'x@y.z', password: 'egal' })).toEqual({ ok: true });
+  }, 30000);
+
+  // `qbhost login` opens the form for the user and then watches it disappear.
+  it('openUserMenu() shows the login form', async () => {
+    await load({ auth: 'out' });
+    const p = new BoardEditorPage(driver, 'https://qb.test');
+    expect(await p.accountSnapshot()).toMatchObject({ menuOpen: false });
+    await p.openUserMenu();
+    expect(await p.accountSnapshot()).toMatchObject({ menuOpen: true, loggedIn: false });
+    expect(await page.locator('input[type=password]').isVisible()).toBe(true);
   }, 30000);
 });

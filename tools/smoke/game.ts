@@ -86,7 +86,7 @@ async function joinPlayers(url: string) {
     await page.getByRole('button', { name: 'Beitreten' }).first().click({ timeout: 15000 });
     await page.locator('input[placeholder="Dein Name"]').fill(name, { timeout: 15000 });
     await page.getByRole('button', { name: 'Beitreten' }).first().click();
-    await page.getByRole('button', { name: 'Ich bin bereit!' }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Ich bin bereit' }).click({ timeout: 15000 });
     // Music boards ask for sound once; harmless elsewhere.
     await page.getByRole('button', { name: 'Sound aktivieren' }).click({ timeout: 1500 }).catch(() => {});
   }

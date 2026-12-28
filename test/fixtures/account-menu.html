@@ -2,11 +2,13 @@
      State in localStorage: auth = in | out. slow = 1: the page shows "logged out" for 10 s after loading, then renews
      the session (like the page with an expired access token on the small server) and shows the account.
      Login form: e-mail bot@example.org + password "richtig" logs in (menu closes), anything else shows an error.
+     relaunch = 1: the header since 26.12.2026 – logged out a button "Anmelden" that opens the form as a dialog, logged
+     in the button "Benutzermenü, neue Nachrichten" (the labels are links there).
      loads counts page loads (to see the reload of loginState's confirmation). -->
 <html>
   <head><meta charset="utf-8" /></head>
   <body>
-    <header><button aria-label="Benutzermenu" id="menu-btn">☰</button><div id="menu" hidden></div></header>
+    <header><button aria-label="Benutzermenu" id="menu-btn">☰</button><button aria-label="Menü">≡</button><div id="menu" hidden></div></header>
     <main><h1>Board erstellen</h1><p>Schritt 1 von 4</p></main>
     <script>
       (() => {
@@ -14,14 +16,23 @@
         const menu = document.getElementById('menu');
         let error = '';
         const loggedIn = () => localStorage.auth === 'in';
+        const relaunch = localStorage.relaunch === '1';
         function render() {
-          if (loggedIn()) {
+          if (relaunch) {
+            const b = document.getElementById('menu-btn');
+            loggedIn() ? b.setAttribute('aria-label', 'Benutzermenü, neue Nachrichten') : b.removeAttribute('aria-label');
+            b.textContent = loggedIn() ? 'B' : 'Anmelden';
+            loggedIn() ? menu.removeAttribute('role') : menu.setAttribute('role', 'dialog');
+          }
+          if (loggedIn() && relaunch) {
+            menu.innerHTML = '<a href="#">Profil</a><a href="#">Postfach<span>3</span></a><a href="#">Meine Boards</a><button>Abmelden</button>';
+          } else if (loggedIn()) {
             menu.innerHTML = '<button>Profil</button><button>Meine Boards</button><button>Abmelden</button>';
           } else {
             menu.innerHTML =
               '<form onsubmit="return false"><input type="email" placeholder="deine@email.com"><input type="password">' +
               '<button type="submit">Anmelden</button>' + (error ? '<p>' + error + '</p>' : '') +
-              '<a>Passwort vergessen?</a></form>';
+              '<a>Passwort vergessen?</a></form>' + (relaunch ? '<button aria-label="Schließen" id="x">×</button>' : '');
           }
         }
         document.getElementById('menu-btn').addEventListener('click', () => {
@@ -29,6 +40,7 @@
           render();
         });
         menu.addEventListener('click', (e) => {
+          if (e.target.id === 'x') menu.hidden = true;
           if (!(e.target instanceof HTMLButtonElement) || e.target.textContent !== 'Anmelden') return;
           const mail = menu.querySelector('input[type=email]').value;
           const pass = menu.querySelector('input[type=password]').value;
